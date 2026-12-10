@@ -16,3 +16,27 @@ stages:
       hash: md5
       md5: 84b8c698b9ef688e1f49516e01f5855d
       size: 5485199
+  data_preparation:
+    cmd: python -m src.data.data_preparation
+    deps:
+    - path: data/cleaned/property_cleaned.csv
+      hash: md5
+      md5: 84b8c698b9ef688e1f49516e01f5855d
+      size: 5485199
+    - path: src/data/data_preparation.py
+      hash: md5
+      md5: f23cfb39ebdfc95b8b2f6c0583ae0a64
+      size: 3161
+    params:
+      params.yaml:
+        Data_Preparation.random_state: 75
+        Data_Preparation.test_size: 0.2
+    outs:
+    - path: data/interim/test.csv
+      hash: md5
+      md5: 4d61f641b5eea3e9c2264ae577a96a29
+      size: 1102542
+    - path: data/interim/train.csv
+      hash: md5
+      md5: 296e4de3ab08c3b48d61726e71a5fb83
+      size: 4383794
