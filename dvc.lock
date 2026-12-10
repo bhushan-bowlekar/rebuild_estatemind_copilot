@@ -1,0 +1,18 @@
+schema: '2.0'
+stages:
+  property_data_cleaning:
+    cmd: python -m src.data.data_cleaning
+    deps:
+    - path: data/raw/f_original magicbricks cleaned 12022 data.csv
+      hash: md5
+      md5: 7cbbb4d92e3abeff61adf4cc440fa06a
+      size: 49763296
+    - path: src/data/data_cleaning.py
+      hash: md5
+      md5: 0e00fb19018c3796400457869313107b
+      size: 79958
+    outs:
+    - path: data/cleaned/property_cleaned.csv
+      hash: md5
+      md5: 84b8c698b9ef688e1f49516e01f5855d
+      size: 5485199
