@@ -392,6 +392,9 @@ if __name__ == "__main__":
 
     # ============================================================
     # STAGE 1 — OPTUNA MODEL SELECTION
+    # Optuna tries different model families and hyperparameters. 
+    # It evaluates each trial using cross-validation and chooses the model and settings with the lowest average CV MAE. 
+    # The best trial’s settings and the Optuna study are saved.
     # ============================================================
     print("\n" + "=" * 70)
     print("STAGE 1 — MODEL SELECTION (OPTUNA CV SEARCH)")
@@ -517,8 +520,11 @@ if __name__ == "__main__":
 
     # ============================================================
     # STAGE 2 — BASELINE CV ENSEMBLE
+    # Stage 2 takes the winning model and settings from Stage 1, then trains a separate model for each CV fold. 
+    # It creates OOF predictions for the training rows—each row is predicted by a model that did not train on it—and averages predictions for the test rows. 
+    # These predictions are used to calculate baseline metrics and are saved for later analysis.
     # ============================================================
-    #Stage 2 uses the best model family and hyperparameters found by Optuna, then trains a fresh model for each CV fold.
+    
 
     print("\n" + "=" * 70)
     print("STAGE 2 — BASELINE CV-ENSEMBLE (OOF + TEST AVERAGING)") #OOF - out-of-fold predictions
