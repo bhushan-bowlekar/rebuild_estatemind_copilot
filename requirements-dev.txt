@@ -5,3 +5,6 @@ mlflow
 dagshub
 dvc
 lightgbm
+optuna
+category-encoders
+xgboost

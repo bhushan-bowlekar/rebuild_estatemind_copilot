@@ -8,20 +8,21 @@ import yaml
 import logging
 from pathlib import Path
 
-TARGET = "price" 
 
 # =====================================================
 # LOGGER SETUP
 # =====================================================
-logger = logging.getLogger("data_preparation")
+# sets up a logger so the data_preparation script can print informative messages while it runs
+logger = logging.getLogger("data_preparation") # gets a named logger.
 logger.setLevel(logging.INFO)
 
+# console handler
 handler = logging.StreamHandler()
 handler.setLevel(logging.INFO)
 
-formatter = logging.Formatter(
-    fmt="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
-)
+# create a fomratter
+formatter = logging.Formatter(fmt="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+# add formatter to handler
 handler.setFormatter(formatter)
 
 if not logger.handlers:
@@ -67,12 +68,14 @@ if __name__ == "__main__":
 
     # root path
     root_path = Path(__file__).parent.parent.parent
+    #__file__ path of the current file.
 
     # ---------------- Paths ----------------
     data_path = root_path / "data" / "cleaned" / "property_cleaned.csv"
 
     save_data_dir = root_path / "data" / "interim"
-    save_data_dir.mkdir(parents=True, exist_ok=True)
+    save_data_dir.mkdir(parents=True, exist_ok=True) #makes sure the output folder data\interim exists
+    #this line always for the code above it
 
     train_filename = "train.csv"
     test_filename = "test.csv"

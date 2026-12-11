@@ -4,10 +4,10 @@ Data_Preparation:
   random_state: 75
 
 
-# Train:
-#   target_col: price
-#   n_trials: 3 #30
-#   cv_folds: 2 #5
-#   random_state: 75
-#   early_stopping_rounds: 50
-#   knn_neighbors: 5
+Train:
+  target_col: price
+  n_trials: 3 #30
+  cv_folds: 2 #5
+  random_state: 75
+  early_stopping_rounds: 50
+  knn_neighbors: 5

@@ -23,25 +23,26 @@ stages:
       - data/interim/train.csv
       - data/interim/test.csv
 
-  # preprocessing_and_train:
-  #   cmd: python -m src.models.preprocess_train
-  #   params:
-  #     - Train.target_col
-  #     - Train.n_trials
-  #     - Train.cv_folds
-  #     - Train.random_state
-  #     - Train.early_stopping_rounds
-  #     - Train.knn_neighbors
-  #   deps:
-  #     - data/interim/train.csv
-  #     - data/interim/test.csv
-  #     - src/models/preprocess_train.py
-  #   outs:
-  #     - cache/artifacts_auto/best_trial_params_auto.pkl
-  #     - cache/artifacts_auto/best_per_family_summary_auto.pkl
-  #     - cache/artifacts_auto/optuna_study_auto.pkl
-  #     - cache/predictions/oof_preds_log_baseline.pkl
-  #     - cache/predictions/test_preds_avg_log_baseline.pkl
+  preprocessing_and_train:
+    cmd: python -m src.models.preprocess_train
+    params:
+      - Train.target_col
+      - Train.n_trials
+      - Train.cv_folds
+      - Train.random_state
+      - Train.early_stopping_rounds
+      - Train.knn_neighbors
+    deps:
+      - data/interim/train.csv
+      - data/interim/test.csv
+      - src/models/preprocess_train.py
+      - src/models/custom_transformers.py
+    outs:
+      - cache/artifacts_auto/best_trial_params_auto.pkl
+      - cache/artifacts_auto/best_per_family_summary_auto.pkl
+      - cache/artifacts_auto/optuna_study_auto.pkl
+      - cache/predictions/oof_preds_log_baseline.pkl
+      - cache/predictions/test_preds_avg_log_baseline.pkl
 
   # evaluation:
   #   cmd: python -m src.models.evaluation

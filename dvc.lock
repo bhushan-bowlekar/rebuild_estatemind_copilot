@@ -25,8 +25,8 @@ stages:
       size: 5485199
     - path: src/data/data_preparation.py
       hash: md5
-      md5: f23cfb39ebdfc95b8b2f6c0583ae0a64
-      size: 3161
+      md5: 67523e9ea81b7282555f0edba7e90ab5
+      size: 3458
     params:
       params.yaml:
         Data_Preparation.random_state: 75
@@ -40,3 +40,51 @@ stages:
       hash: md5
       md5: 296e4de3ab08c3b48d61726e71a5fb83
       size: 4383794
+  preprocessing_and_train:
+    cmd: python -m src.models.preprocess_train
+    deps:
+    - path: data/interim/test.csv
+      hash: md5
+      md5: 4d61f641b5eea3e9c2264ae577a96a29
+      size: 1102542
+    - path: data/interim/train.csv
+      hash: md5
+      md5: 296e4de3ab08c3b48d61726e71a5fb83
+      size: 4383794
+    - path: src/models/custom_transformers.py
+      hash: md5
+      md5: 46c6f2538999a2b7d9edef8ee0380e18
+      size: 10592
+    - path: src/models/preprocess_train.py
+      hash: md5
+      md5: a7ccd1567de7e35601e0a050bf1cdb7b
+      size: 26254
+    params:
+      params.yaml:
+        Train.cv_folds: 2
+        Train.early_stopping_rounds: 50
+        Train.knn_neighbors: 5
+        Train.n_trials: 3
+        Train.random_state: 75
+        Train.target_col: price
+    outs:
+    - path: cache/artifacts_auto/best_per_family_summary_auto.pkl
+      hash: md5
+      md5: 1c845aff92d18511da878d0a1dfc21cb
+      size: 496
+    - path: cache/artifacts_auto/best_trial_params_auto.pkl
+      hash: md5
+      md5: 69d174d421bd624c33b4a20516263968
+      size: 179
+    - path: cache/artifacts_auto/optuna_study_auto.pkl
+      hash: md5
+      md5: b318a6263de9c6bf881aadb5a09f5c8c
+      size: 9175
+    - path: cache/predictions/oof_preds_log_baseline.pkl
+      hash: md5
+      md5: 986887fec22b57a11a1c6d299f5fdb32
+      size: 75817
+    - path: cache/predictions/test_preds_avg_log_baseline.pkl
+      hash: md5
+      md5: d2fd00817a9c4dc23c0b24b4e1af29b6
+      size: 19129
