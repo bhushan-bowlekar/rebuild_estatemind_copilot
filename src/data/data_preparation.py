@@ -2,6 +2,16 @@
 # data_preparation.py
 # ===============================
 
+# This script prepares the cleaned dataset for model training.
+
+# 1. Loads the cleaned property dataset from data/cleaned.
+# 2. Reads test_size and random_state from params.yaml.
+# 3. Splits the dataset into training and testing datasets using train_test_split.
+# 4. Creates the data/interim directory if it does not exist.
+# 5. Saves the training and testing datasets as train.csv and test.csv.
+# 6. Logs the data loading, splitting and saving operations.
+# ===============================
+
 import pandas as pd
 from sklearn.model_selection import train_test_split
 import yaml

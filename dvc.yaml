@@ -38,11 +38,11 @@ stages:
       - src/models/preprocess_train.py
       - src/models/custom_transformers.py
     outs:
-      - cache/artifacts_auto/best_trial_params_auto.pkl
-      - cache/artifacts_auto/best_per_family_summary_auto.pkl
-      - cache/artifacts_auto/optuna_study_auto.pkl
-      - cache/predictions/oof_preds_log_baseline.pkl
-      - cache/predictions/test_preds_avg_log_baseline.pkl
+      - cache/artifacts_auto/best_trial_params_auto.pkl       # Best model name and its best hyperparameters from Optuna.
+      - cache/artifacts_auto/best_per_family_summary_auto.pkl # Best CV MAE, parameters and trial number for each model family.
+      - cache/artifacts_auto/optuna_study_auto.pkl            # Complete Optuna study containing the record of every trial.
+      - cache/predictions/oof_preds_log_baseline.pkl          # Out-of-fold predictions for training data (log scale).
+      - cache/predictions/test_preds_avg_log_baseline.pkl     # Average predictions for test data across CV folds (log scale).
 
   evaluation:
     cmd: python -m src.models.evaluation
@@ -54,24 +54,24 @@ stages:
       - src/models/evaluation.py
       - cache/artifacts_auto/best_trial_params_auto.pkl
     metrics:
-      - cache/evaluation/eval_metrics.json
+      - cache/evaluation/eval_metrics.json                  # Evaluation metrics for the best model on train and test datasets.
     outs:
-      - cache/artifacts_auto/preprocessor.joblib
-      - cache/artifacts_auto/final_model.joblib
-      - cache/artifacts_auto/cleaner_full_for_te.pkl
-      - cache/artifacts_auto/te_full.pkl
-      - cache/evaluation/predictions_train.csv
-      - cache/evaluation/predictions_test.csv
+      - cache/artifacts_auto/preprocessor.joblib            # Fitted preprocessor used to transform the input features.
+      - cache/artifacts_auto/final_model.joblib             # Final trained model fitted on the full training dataset.
+      - cache/artifacts_auto/cleaner_full_for_te.pkl        # Fitted category cleaner for target encoding columns.
+      - cache/artifacts_auto/te_full.pkl                    # Fitted target encoder for builder, project_name and location.
+      - cache/evaluation/predictions_train.csv              # Actual and predicted prices for the training dataset.
+      - cache/evaluation/predictions_test.csv               # Actual and predicted prices for the test dataset.
+      - cache/run_information.json                          # MLflow run ID, registered model name and artifact path.
+
+
+  register_model:
+    cmd: python -m src.models.register_model
+    deps:
+      - src/models/register_model.py
       - cache/run_information.json
-
-
-  # register_model:
-  #   cmd: python -m src.models.register_model
-  #   deps:
-  #     - src/models/register_model.py
-  #     - cache/run_information.json
-  #   outs:
-  #     - cache/model_registry/registered_model_info.json
+    outs:
+      - cache/model_registry/registered_model_info.json # Registered model details, including model name, version, alias, run ID and model source.
 
 
   # # ============================================================

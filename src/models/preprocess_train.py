@@ -2,16 +2,24 @@
 # preprocess_train.py
 # ===============================
 
-"""
-This script trains models to predict property prices using prepared training
-data. It safely preprocesses the data, uses Optuna and cross-validation to
-choose the best model from LightGBM, XGBoost, Random Forest, and Extra Trees,
-then evaluates that model and saves prediction results and training artifacts
-under the cache/ folder.
+# This script performs data preprocessing, automatic model selection and baseline CV ensemble training.
 
-It runs Stage 1 (model selection) and Stage 2 (cross-validation predictions).
-It does not run Stage 3.
-"""
+# Stage 1 – Optuna Model Selection:
+# 1. Loads training parameters from params.yaml and the train/test datasets.
+# 2. Performs fold-safe target encoding to prevent data leakage.
+# 3. Applies preprocessing pipelines, including imputation, encoding and scaling.
+# 4. Uses Optuna to search across LGBM, XGB, Random Forest and Extra Trees with different hyperparameters.
+# 5. Evaluates each trial using cross-validation MAE and selects the best model and hyperparameters.
+# 6. Saves the best trial parameters, per-model-family summary and complete Optuna study.
+
+# Stage 2 – Baseline CV Ensemble:
+# 1. Uses the best model and hyperparameters selected in Stage 1.
+# 2. Trains a separate model on each cross-validation fold.
+# 3. Generates Out-of-Fold (OOF) predictions for the training dataset.
+# 4. Averages test predictions across all CV folds.
+# 5. Calculates baseline train and test evaluation metrics.
+# 6. Saves OOF and averaged test predictions for further analysis.
+# ===============================
 
 # Limit numerical-library threads before importing NumPy, pandas, and
 # scikit-learn, to reduce CPU oversubscription.

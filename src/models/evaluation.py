@@ -1,38 +1,38 @@
 # ===============================
 # evaluation.py
 # ===============================
-
-# stage 3: Final model and evaluation
-# Stage 3 loads the best settings from Stage 1, fits the encoders and preprocessor on the full training set, then trains one final model on all the training data. 
-# It saves these fitted objects for future predictions and evaluates the model on the train and test sets. 
-# It also saves the metrics and predictions and logs the model and supporting files to MLflow/DagsHub.
-
-# Key difference: Stage 2 measures performance using fold-based predictions; Stage 3 trains the final full-data model for future use. 
-# Stage 3’s training metrics are calculated on data the model trained on, so Stage 2’s OOF training metrics are a fairer estimate of training performance.
+#
+# STAGE 3: FINAL MODEL AND EVALUATION
+#
+# Stage 3 loads the best settings from Stage 1, fits the encoders and preprocessor
+# on the full training set, and trains one final model using all training data.
+#
+# It saves the fitted objects for future predictions, evaluates the model on the
+# train and test sets, saves metrics and predictions, and logs the model and
+# supporting files to MLflow/DagsHub.
+#
+# KEY DIFFERENCE:
+# Stage 2 measures performance using fold-based predictions (OOF predictions),
+# whereas Stage 3 trains the final full-data model for future use.
+#
+# Stage 3 training metrics are calculated on data the model has already seen.
+# Therefore, Stage 2 OOF training metrics provide a fairer estimate of
+# performance on unseen data.
+#
+# MAIN OPERATIONS:
+# 1. Loads training parameters, datasets and the best model parameters from Stage 1.
+# 2. Fits the category cleaner and TargetEncoder on the full training dataset.
+# 3. Applies target encoding to the training and testing datasets.
+# 4. Fits the preprocessing pipeline, including imputation, encoding and scaling.
+# 5. Builds and trains the final model using the best model and hyperparameters.
+# 6. Saves the fitted preprocessor, final model, category cleaner and target encoder.
+# 7. Generates predictions and calculates MAE, MSE, RMSE, R2 and MAPE.
+# 8. Saves evaluation metrics and predictions as JSON and CSV files.
+# 9. Logs the model, parameters, metrics and supporting artifacts to MLflow.
+# 10. Saves run information for register_model.py and app.py.
+# 11. Verifies that model artifacts are available in the MLflow run.
+#
 # ===============================
-
-# Stage 3 + Evaluation in ONE script:
-#
-# Stage 3:
-# - Load Stage1 artifact best_trial_params_auto.pkl
-# - Train FULL Target Encoding artifacts
-# - Fit preprocessor on full train
-# - Train FINAL estimator ONLY (no full pipeline in registry)
-# - Save locally:
-#    - preprocessor.joblib
-#    - cleaner_full_for_te.pkl
-#    - te_full.pkl
-#    - final_model.joblib  (optional local backup)
-#
-# Evaluation:
-# - Load train/test
-# - Apply TE
-# - Apply preprocessor
-# - Predict using final_model
-# - Compute metrics Train & Test
-# - Save metrics + predictions
-# - Log ONLY estimator model to MLflow (DagsHub)
-# ============================================================
 
 import os
 import json

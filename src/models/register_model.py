@@ -2,8 +2,17 @@
 # register_model.py
 # ===============================
 
-# Registers model using the modern Aliases & Tags system.
-# ============================================================
+# This script registers the final trained model in the MLflow Model Registry using DagsHub.
+#
+# 1. Loads MLflow run information (run_id, model_name and artifact_path) from run_information.json.
+# 2. Retrieves the model artifact URI using the MLflow run ID.
+# 3. Checks whether the registered model already exists; creates it if it does not.
+# 4. Registers a new model version using the model artifact from the MLflow run.
+# 5. Assigns the "staging" alias to the newly registered model version.
+# 6. Adds a "deployment_status" tag with the value "pending_review".
+# 7. Saves the registered model details (model name, version, alias, run ID and model source) to registered_model_info.json.
+
+# ===============================
 
 import json
 import logging
@@ -19,22 +28,26 @@ from mlflow.exceptions import RestException
 # =====================================================
 logger = logging.getLogger("register_model")
 logger.setLevel(logging.INFO)
+
 handler = logging.StreamHandler()
-handler.setFormatter(logging.Formatter("%(asctime)s - %(levelname)s - %(message)s"))
+handler.setLevel(logging.INFO)
+
+formatter = logging.Formatter(fmt="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+handler.setFormatter(formatter)
+
 if not logger.handlers:
     logger.addHandler(handler)
 
 # =====================================================
 # DAGSHUB + MLFLOW SETUP
 # =====================================================
-dagshub.init(repo_owner="bowlekarbhushan88", repo_name="home-price-prediction", mlflow=True)
-TRACKING_URI = "https://dagshub.com/bowlekarbhushan88/home-price-prediction.mlflow"
+dagshub.init(repo_owner="bowlekarbhushan88", repo_name="rebuild_estatemind_copilot", mlflow=True)
+TRACKING_URI = "https://dagshub.com/bowlekarbhushan88/rebuild_estatemind_copilot.mlflow"
 mlflow.set_tracking_uri(TRACKING_URI)
 mlflow.set_registry_uri(TRACKING_URI)   
 
-
 # =====================================================
-# HELPERS
+# Functions
 # =====================================================
 def load_model_information(file_path: Path) -> dict:
     if not file_path.exists():
