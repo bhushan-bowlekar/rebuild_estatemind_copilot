@@ -90,13 +90,8 @@ if __name__ == "__main__":
         source=model_source,
         run_id=run_id
     )
-
-    # =====================================================
-    # ✅ MODERN MLFLOW SYSTEM: ALIASES & TAGS
-    # =====================================================
     
-    # 1. Set an Alias (This replaces "Stage")
-    # This will show up in the "Aliased versions" column in the UI
+    # 1. Set alias
     client.set_registered_model_alias(
         name=model_name,
         alias="staging",
@@ -104,8 +99,7 @@ if __name__ == "__main__":
     )
     logger.info(f"✅ Set alias 'staging' for version {mv.version}")
 
-    # 2. Set Tags (For metadata visibility)
-    # Tags are visible in the "Tags" section of the version details
+    # 2. Set tag
     client.set_model_version_tag(
         name=model_name,
         version=mv.version,
@@ -115,7 +109,7 @@ if __name__ == "__main__":
     
     # =====================================================
 
-    # Save registry info to local file (Updated for Aliases)
+    # Save registry info
     out_dir = root_path / "cache" / "model_registry"
     out_dir.mkdir(parents=True, exist_ok=True)
     
@@ -123,7 +117,7 @@ if __name__ == "__main__":
         json.dump({
             "model_name": mv.name,
             "model_version": mv.version,
-            "alias": "staging",  # Replaced 'stage'
+            "alias": "staging",  # Replaced 'alias':"staging"
             "run_id": run_id,
             "model_source": model_source
         }, f, indent=4)

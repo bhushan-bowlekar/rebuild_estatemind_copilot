@@ -25,8 +25,8 @@ stages:
       size: 5485199
     - path: src/data/data_preparation.py
       hash: md5
-      md5: 510d8a165000b63a7fc30813cba0676c
-      size: 3960
+      md5: d52f84735f282dcc48d28ff1ce5bc465
+      size: 3833
     params:
       params.yaml:
         Data_Preparation.random_state: 75
@@ -53,12 +53,12 @@ stages:
       size: 4383794
     - path: src/models/custom_transformers.py
       hash: md5
-      md5: 46c6f2538999a2b7d9edef8ee0380e18
-      size: 10592
+      md5: be7e9ad43bd4749e7758476f87c66c42
+      size: 9600
     - path: src/models/preprocess_train.py
       hash: md5
-      md5: 68ce225b02dca00bcb6e044ca002ec29
-      size: 27496
+      md5: 54070f54470eb3f02577f32a0a4f2100
+      size: 26467
     params:
       params.yaml:
         Train.cv_folds: 2
@@ -70,31 +70,31 @@ stages:
     outs:
     - path: cache/artifacts_auto/best_per_family_summary_auto.pkl
       hash: md5
-      md5: e1f1bcf411b9ccdd9271103d24e47027
-      size: 459
+      md5: 191df296d37ac7bcc3cf06c2f628d2ff
+      size: 451
     - path: cache/artifacts_auto/best_trial_params_auto.pkl
       hash: md5
-      md5: 407c260e829ff0e93973b67b7aa13179
-      size: 127
+      md5: 49f1ca374347964a688c75f14fe0aeb0
+      size: 120
     - path: cache/artifacts_auto/optuna_study_auto.pkl
       hash: md5
-      md5: eca007b272dea6fdf76677898c3a38a0
-      size: 9035
+      md5: f9af895549b2ecc306e5e7a2f71cb796
+      size: 13993
     - path: cache/predictions/oof_preds_log_baseline.pkl
       hash: md5
-      md5: dc846f0200344966d2e907e98fdc7a93
+      md5: bbcfdb1c40c8f9f9b51f8080eba4c9b2
       size: 75817
     - path: cache/predictions/test_preds_avg_log_baseline.pkl
       hash: md5
-      md5: eff03b7dae6ef05647b36afed9539089
+      md5: 7fde98d040a5109e3767dda28f4645f0
       size: 19129
   evaluation:
     cmd: python -m src.models.evaluation
     deps:
     - path: cache/artifacts_auto/best_trial_params_auto.pkl
       hash: md5
-      md5: 407c260e829ff0e93973b67b7aa13179
-      size: 127
+      md5: 49f1ca374347964a688c75f14fe0aeb0
+      size: 120
     - path: data/interim/test.csv
       hash: md5
       md5: 4d61f641b5eea3e9c2264ae577a96a29
@@ -103,22 +103,28 @@ stages:
       hash: md5
       md5: 296e4de3ab08c3b48d61726e71a5fb83
       size: 4383794
+    - path: src/models/custom_transformers.py
+      hash: md5
+      md5: be7e9ad43bd4749e7758476f87c66c42
+      size: 9600
     - path: src/models/evaluation.py
       hash: md5
-      md5: 5e4485c3100b8a1f9d0bbd8d4dbbd578
-      size: 20469
+      md5: 42f5079239d9654a835305d10ebbfea9
+      size: 19567
     params:
       params.yaml:
+        Train.knn_neighbors: 5
+        Train.random_state: 75
         Train.target_col: price
     outs:
     - path: cache/artifacts_auto/cleaner_full_for_te.pkl
       hash: md5
-      md5: 36ab41bd1f486ddac4051392487d2569
+      md5: fe6a41a3ea7149af14960ef9c627ac40
       size: 3817
     - path: cache/artifacts_auto/final_model.joblib
       hash: md5
-      md5: cd5ccaa424efbf3161ac803f98b31fd8
-      size: 80171121
+      md5: b7bea47a512be0275cba3bdd2f2d5d27
+      size: 35783137
     - path: cache/artifacts_auto/preprocessor.joblib
       hash: md5
       md5: bd724691fc8326a013cbcd12ba895b50
@@ -129,33 +135,33 @@ stages:
       size: 18877
     - path: cache/evaluation/eval_metrics.json
       hash: md5
-      md5: 7cf21a1ed8f01bf9fc51cbd831a61643
-      size: 483
+      md5: 57e1a9f71266eeca7599df184b6b6a1c
+      size: 481
     - path: cache/evaluation/predictions_test.csv
       hash: md5
-      md5: 28269c8cce21c43e4f98de53daa6d87c
-      size: 57764
+      md5: 25f0ada8b8aa1868c57bf034415f7a1d
+      size: 57753
     - path: cache/evaluation/predictions_train.csv
       hash: md5
-      md5: 2a79943a43d2f5cd746613466baf5c1f
-      size: 231278
+      md5: 9ba885485e121bfe981037e98f526b13
+      size: 231182
     - path: cache/run_information.json
       hash: md5
-      md5: c18625069b34671cfbc85e122fb841ba
+      md5: e013ef2df8e2e0562dd6900df09ea2dd
       size: 120
   register_model:
     cmd: python -m src.models.register_model
     deps:
     - path: cache/run_information.json
       hash: md5
-      md5: c18625069b34671cfbc85e122fb841ba
+      md5: e013ef2df8e2e0562dd6900df09ea2dd
       size: 120
     - path: src/models/register_model.py
       hash: md5
-      md5: bcefa8c65421fa7482109be72222facc
-      size: 4881
+      md5: 4a7618380c632627fa39112f84e0034d
+      size: 4492
     outs:
     - path: cache/model_registry/registered_model_info.json
       hash: md5
-      md5: 2f718765bbe107c39375a5fae655bdae
+      md5: 9a7452571d0d1039f35990eb7e183bc2
       size: 265

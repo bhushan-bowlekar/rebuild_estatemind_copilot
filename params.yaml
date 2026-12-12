@@ -6,8 +6,8 @@ Data_Preparation:
 
 Train:
   target_col: price
-  n_trials: 3 #30
-  cv_folds: 2 #5
+  n_trials: 3 # quick test; use 30 for full run
+  cv_folds: 2 # quick test; use 5 for full run
   random_state: 75
   early_stopping_rounds: 50
   knn_neighbors: 5

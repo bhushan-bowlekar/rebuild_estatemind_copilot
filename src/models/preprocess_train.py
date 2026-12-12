@@ -42,7 +42,7 @@ import yaml
 from tqdm.auto import tqdm
 
 from category_encoders.target_encoder import TargetEncoder
-from lightgbm import LGBMRegressor
+from lightgbm import LGBMRegressor, early_stopping
 from sklearn import set_config
 from sklearn.base import clone
 from sklearn.compose import make_column_transformer
@@ -125,8 +125,6 @@ KNN_NEIGH = int(train_params["knn_neighbors"])
 
 #help to save training artifacts and prediction files.
 CACHE_DIR = "cache"
-os.makedirs(CACHE_DIR, exist_ok=True)
-
 
 # ============================================================
 # COLUMN GROUPS
@@ -180,7 +178,6 @@ knn_impute_scaling = ['distance_to_center_km']
 builder_location_project_name_pipeline = Pipeline([
     ("cat_clean", CategoryCleaner(cols=["builder", "project_name", "location"])),
     ("imputer", SimpleImputer(strategy="constant", fill_value="missing")),
-    #("to_df", ToDataFrame(columns=["builder", "project_name", "location"])),  
     ("clip", FrequencyThresholdCategoriesTransformer(thresholds=freq_thresholds)),
 ])
 
@@ -360,6 +357,16 @@ def build_final_estimator(best_model_name, best_params):
     else:
         raise ValueError(f"Unknown model: {best_model_name}")
 
+def fit_model(model, model_name, X_tr, y_tr, X_val, y_val):
+    if model_name == "XGB":
+        model.set_params(early_stopping_rounds=EARLY_STOPPING_ROUNDS, eval_metric="mae")
+        model.fit(X_tr, y_tr, eval_set=[(X_val, y_val)], verbose=False)
+    elif model_name == "LGBM":
+        model.set_params(metric="mae")
+        model.fit(X_tr, y_tr, eval_X=X_val, eval_y=y_val,
+                  callbacks=[early_stopping(EARLY_STOPPING_ROUNDS, verbose=False)])
+    else:
+        model.fit(X_tr, y_tr)
 
 # ============================================================
 # MAIN
@@ -368,8 +375,6 @@ if __name__ == "__main__":
     root_path = Path(__file__).parent.parent.parent
     n_trials = N_TRIALS
     cv_folds = CV_FOLDS
-
-    np.random.seed(RANDOM_STATE)
 
     logger.info("Training parameters loaded from params.yaml")
     logger.info(
@@ -388,13 +393,12 @@ if __name__ == "__main__":
         raise ValueError(f"TARGET='{TARGET}' not found in train.csv")
 
     X_train = train_df.drop(columns=[TARGET]).copy()
-    y_train = pd.Series(train_df[TARGET]).copy()
+    y_train = train_df[TARGET].copy()
 
     X_test = test_df.drop(columns=[TARGET], errors="ignore").copy()
-    y_test = pd.Series(test_df[TARGET]).copy() if TARGET in test_df.columns else None
+    y_test = test_df[TARGET].copy() if TARGET in test_df.columns else None
 
     y_train_log = np.log1p(y_train)
-    y_test_log = np.log1p(y_test)
 
     logger.info(f"Train shape: {X_train.shape} | Test shape: {X_test.shape}")
 
@@ -413,10 +417,10 @@ if __name__ == "__main__":
     # Hide Optuna's informational messages
     optuna.logging.set_verbosity(optuna.logging.WARNING)
 
-    # Create an Optuna study that minimizes the objective score (average CV MAE).
-    # The median pruner can stop underperforming trials after 5 startup trials.
+    # The seeded sampler makes trials repeatable; the median pruner can stop underperforming trials after 5 startup trials.
     study = optuna.create_study(
         direction="minimize",
+        sampler=optuna.samplers.TPESampler(seed=RANDOM_STATE),
         pruner=optuna.pruners.MedianPruner(n_startup_trials=5)
     )
 
@@ -444,29 +448,13 @@ if __name__ == "__main__":
                 X_test_raw=None
             )
 
-            # ... inside the fold loop ...
             preproc = clone(preprocessor)
 
-            # SEPARATE FIT AND TRANSFORM
             preproc.fit(X_tr_df, y_tr_fold) 
             X_tr_pre = preproc.transform(X_tr_df)
             X_val_pre = preproc.transform(X_val_df)
 
-
-            if model_name in ("XGB", "LGBM"):
-                # Monitor validation MAE and stop boosting if it stops improving for XGB and LGBM.
-                fit_kwargs = dict(
-                    eval_set=[(X_val_pre, y_val_fold)],
-                    eval_metric="mae",
-                    early_stopping_rounds=EARLY_STOPPING_ROUNDS, # Stop adding trees after this many rounds without MAE improvement.
-                    verbose=False
-                )
-                try:
-                    model.fit(X_tr_pre, y_tr_fold, **fit_kwargs)
-                except TypeError:
-                    model.fit(X_tr_pre, y_tr_fold)
-            else:
-                model.fit(X_tr_pre, y_tr_fold)
+            fit_model(model, model_name, X_tr_pre, y_tr_fold, X_val_pre, y_val_fold)
 
             y_val_pred_log = model.predict(X_val_pre)
 
@@ -562,10 +550,8 @@ if __name__ == "__main__":
             X_test_raw=X_test.copy()
         )
 
-        # ... inside Stage 2 fold loop ...
         preproc = clone(preprocessor)
 
-        # SEPARATE FIT AND TRANSFORM
         preproc.fit(X_tr_df, y_tr_fold)
         X_tr_pre = preproc.transform(X_tr_df)
         X_val_pre = preproc.transform(X_val_df)
@@ -574,20 +560,7 @@ if __name__ == "__main__":
 
         model = build_final_estimator(best_model_name, best_params)
 
-        if best_model_name in ("XGB", "LGBM"):
-            # Monitor validation MAE and stop boosting if it stops improving for XGB and LGBM.
-            fit_kwargs = dict(
-                eval_set=[(X_val_pre, y_val_fold)],
-                eval_metric="mae",
-                early_stopping_rounds=EARLY_STOPPING_ROUNDS, # Stop adding trees after this many rounds without MAE improvement.
-                verbose=False
-            )
-            try:
-                model.fit(X_tr_pre, y_tr_fold, **fit_kwargs)
-            except TypeError:
-                model.fit(X_tr_pre, y_tr_fold)
-        else:
-            model.fit(X_tr_pre, y_tr_fold)
+        fit_model(model, best_model_name, X_tr_pre, y_tr_fold, X_val_pre, y_val_fold)
 
         y_val_pred_log = model.predict(X_val_pre)
         test_pred_fold_log = model.predict(X_test_pre)

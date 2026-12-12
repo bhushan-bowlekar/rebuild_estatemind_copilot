@@ -48,10 +48,13 @@ stages:
     cmd: python -m src.models.evaluation
     params:
       - Train.target_col
+      - Train.random_state
+      - Train.knn_neighbors
     deps:
       - data/interim/train.csv
       - data/interim/test.csv
       - src/models/evaluation.py
+      - src/models/custom_transformers.py 
       - cache/artifacts_auto/best_trial_params_auto.pkl
     metrics:
       - cache/evaluation/eval_metrics.json                  # Evaluation metrics for the best model on train and test datasets.

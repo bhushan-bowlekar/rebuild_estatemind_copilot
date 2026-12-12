@@ -23,7 +23,7 @@ from pathlib import Path
 # LOGGER SETUP
 # =====================================================
 # sets up a logger so the data_preparation script can print informative messages while it runs
-logger = logging.getLogger("data_preparation") # gets a named logger.
+logger = logging.getLogger("data_preparation") 
 logger.setLevel(logging.INFO)
 
 # console handler
@@ -63,8 +63,7 @@ def split_data(data: pd.DataFrame, test_size: float, random_state: int):
 
 def read_params(file_path: Path) -> dict:
     with open(file_path, "r") as f:
-        params_file = yaml.safe_load(f)
-    return params_file
+        return yaml.safe_load(f)
 
 
 def save_data(data: pd.DataFrame, save_path: Path) -> None:
@@ -87,11 +86,8 @@ if __name__ == "__main__":
     save_data_dir.mkdir(parents=True, exist_ok=True) #makes sure the output folder data\interim exists
     #this line always for the code above it
 
-    train_filename = "train.csv"
-    test_filename = "test.csv"
-
-    save_train_path = save_data_dir / train_filename
-    save_test_path = save_data_dir / test_filename
+    save_train_path = save_data_dir / "train.csv"
+    save_test_path = save_data_dir / "test.csv"
 
     params_file_path = root_path / "params.yaml"
 

@@ -34,7 +34,17 @@
 #
 # ===============================
 
+# ============================================================
+# GLOBAL CONFIG
+# ============================================================
 import os
+
+os.environ["OMP_NUM_THREADS"] = "1"
+os.environ["OPENBLAS_NUM_THREADS"] = "1"
+os.environ["MKL_NUM_THREADS"] = "1"
+os.environ["NUMEXPR_NUM_THREADS"] = "1"
+os.environ["VECLIB_MAXIMUM_THREADS"] = "1"
+
 import json
 import yaml
 import joblib
@@ -64,18 +74,7 @@ import mlflow.sklearn
 import mlflow.lightgbm
 import mlflow.xgboost
 
-
-# ============================================================
-# GLOBAL CONFIG
-# ============================================================
 set_config(transform_output="pandas")
-
-os.environ["OMP_NUM_THREADS"] = "1"
-os.environ["OPENBLAS_NUM_THREADS"] = "1"
-os.environ["MKL_NUM_THREADS"] = "1"
-os.environ["NUMEXPR_NUM_THREADS"] = "1"
-os.environ["VECLIB_MAXIMUM_THREADS"] = "1"
-
 
 # ============================================================
 # DAGSHUB + MLFLOW SETUP
@@ -141,6 +140,16 @@ def ensure_cols_exist(df: pd.DataFrame, cols: list, name="data"):
     if missing:
         raise ValueError(f"Missing required columns in {name}: {missing}")
 
+# ============================================================
+# CONFIG FROM params.yaml
+# ============================================================
+params_file_path = Path(__file__).resolve().parent.parent.parent / "params.yaml"
+train_params = read_params(params_file_path)["Train"]
+
+TARGET = train_params["target_col"]
+RANDOM_STATE = int(train_params["random_state"])
+KNN_NEIGH = int(train_params["knn_neighbors"])
+
 
 # ============================================================
 # TRANSFORMERS
@@ -157,7 +166,6 @@ from src.models.custom_transformers import (
 # ============================================================
 # SAME COLUMN SETUP (from preprocess_train)
 # ============================================================
-KNN_NEIGH_DEFAULT = 5
 
 te_cols = ["builder", "project_name", "location"]
 freq_thresholds = {"project_name": 50, "builder": 20, "location": 20}
@@ -238,7 +246,7 @@ overlooking_extra_rooms_flooring_pipeline = Pipeline(steps=[
 
 assigned_amenities_pipeline = Pipeline([
     ('add_missing_indicator', MissingIndicatorAdder(column='assigned_amenities_score')),
-    ('impute_and_scale', ImputeAndScaleAmenity(column='assigned_amenities_score', n_neighbors=KNN_NEIGH_DEFAULT))
+    ('impute_and_scale', ImputeAndScaleAmenity(column='assigned_amenities_score', n_neighbors=KNN_NEIGH))
 ])
 
 construction_pipeline = Pipeline([
@@ -249,14 +257,14 @@ construction_pipeline = Pipeline([
 city_seller_pipeline = OneHotEncoder(handle_unknown='ignore', sparse_output=False)
 
 distance_to_center_km_pipeline = Pipeline([
-    ('impute', KNNImputer(n_neighbors=KNN_NEIGH_DEFAULT)),
+    ('impute', KNNImputer(n_neighbors=KNN_NEIGH)),
     ('scaler', MinMaxScaler())
 ])
 
 within2km_pipeline = Pipeline([("scaler", StandardScaler())])
 
 preprocessor = make_column_transformer(
-    (KNNImputer(n_neighbors=KNN_NEIGH_DEFAULT), features_to_fill_knn),
+    (KNNImputer(n_neighbors=KNN_NEIGH), features_to_fill_knn),
     (SimpleImputer(strategy="median"), features_to_fill_iterative),
     (SimpleImputer(strategy="median"), features_to_fill_median),
     (property_type_pipeline, impute_mf_and_OHE),
@@ -277,7 +285,7 @@ preprocessor = make_column_transformer(
 # ============================================================
 # MODEL BUILD
 # ============================================================
-def build_final_estimator(best_model_name: str, best_params: dict, random_state: int = 42):
+def build_final_estimator(best_model_name: str, best_params: dict, random_state: int = RANDOM_STATE):
     if best_model_name == "LGBM":
         return LGBMRegressor(**best_params, random_state=random_state, n_jobs=1, verbosity=-1)
     elif best_model_name == "RF":
@@ -308,10 +316,6 @@ def apply_te_with_artifacts(X: pd.DataFrame, cleaner_full, te_full, te_cols_: li
 if __name__ == "__main__":
     root_path = Path(__file__).parent.parent.parent
 
-    params = read_params(root_path / "params.yaml")
-    train_params = params.get("Train", {})
-    TARGET = train_params.get("target_col", "price")
-
     logger.info(f"TARGET from params.yaml: {TARGET}")
 
     train_path = root_path / "data" / "interim" / "train.csv"
@@ -339,7 +343,7 @@ if __name__ == "__main__":
 
     stage1_best_params_path = artifacts_dir / "best_trial_params_auto.pkl"
 
-    # NEW artifacts
+    # Artifact paths
     preprocessor_path = artifacts_dir / "preprocessor.joblib"
     model_local_path = artifacts_dir / "final_model.joblib"
     cleaner_path = artifacts_dir / "cleaner_full_for_te.pkl"
@@ -349,7 +353,7 @@ if __name__ == "__main__":
         raise FileNotFoundError(f"Stage1 artifact not found: {stage1_best_params_path}")
 
     # ============================================================
-    # STAGE 3 — ALWAYS REBUILD (recommended)
+    # STAGE 3 — BUILD ARTIFACTS
     # ============================================================
     logger.info("Building Stage3 artifacts")
 
@@ -380,8 +384,8 @@ if __name__ == "__main__":
     X_train_pre = preproc.transform(X_train_stage3)
     X_test_pre = preproc.transform(X_test_stage3)
 
-    # Train MODEL ONLY
-    final_model = build_final_estimator(best_model_name, best_params, random_state=42)
+    # Train model
+    final_model = build_final_estimator(best_model_name, best_params, random_state=RANDOM_STATE)
     final_model.fit(X_train_pre, y_train_log)
 
     # Save local artifacts
@@ -446,9 +450,6 @@ if __name__ == "__main__":
 
     ARTIFACT_PATH = "model"   # folder name inside mlflow artifacts
 
-    from mlflow import MlflowClient
-    client = MlflowClient()
-
     with mlflow.start_run(run_name=run_name) as run:
         run_id = run.info.run_id
 
@@ -490,29 +491,6 @@ if __name__ == "__main__":
                 sk_model=final_model,
                 name=ARTIFACT_PATH,
                 skops_trusted_types=["sklearn.tree._tree.Tree"]
-            )
-
-        # Verify artifact exists right after logging
-        logger.info("Verifying that model artifact folder exists in MLflow...")
-        # Verify artifacts by listing inside the model folder
-        try:
-            model_artifacts = client.list_artifacts(run_id, path=ARTIFACT_PATH)
-            model_artifact_names = [a.path for a in model_artifacts]
-
-            logger.info(f"Artifacts inside '{ARTIFACT_PATH}': {model_artifact_names}")
-
-            if len(model_artifact_names) == 0:
-                raise RuntimeError(
-                    f"Model folder '{ARTIFACT_PATH}' exists but is empty. "
-                    f"This indicates artifact upload failed."
-                )
-
-            logger.info("Model artifacts verified inside artifact folder.")
-
-        except Exception as e:
-            logger.warning(
-                f"Could not verify model artifacts via list_artifacts due to: {repr(e)}. "
-                "Skipping strict verification because DagsHub can return empty listing even when artifacts exist."
             )
 
 
