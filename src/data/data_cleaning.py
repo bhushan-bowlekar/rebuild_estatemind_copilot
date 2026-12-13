@@ -83,6 +83,21 @@ def drop_rows(df: pd.DataFrame, bad_mask: pd.Series, reason: str, dropped_reason
     return df[~bad_mask]
 
 
+def convert_price_to_cr(val):
+    """
+    Convert a raw price string to Crore, e.g. '₹85 Lac' -> 0.85, '₹1.2 Cr' -> 1.2.
+    Single source of the price rule: used for the training target here and by
+    scripts/sample_predictions.py to show the actual price.
+    """
+    if isinstance(val, str):  # check if value is a string
+        parts = val.replace('₹', '').split()  # remove ₹ and split into amount and unit
+        if len(parts) == 2:  # ensure both amount and unit exist
+            amount, unit = parts
+            amount = float(amount)
+            return amount / 100 if unit.lower() == 'lac' else amount  # convert lac to Cr
+    return None  # return None if invalid
+
+
 # =====================================================
 # LOAD DATA
 # =====================================================
@@ -231,15 +246,6 @@ def basic_cleaning(data: pd.DataFrame, training: bool = False) -> pd.DataFrame:
 
     #price (target) - training only. The API has no price, so it is removed there.
     if training:
-        def convert_price_to_cr(val):
-            if isinstance(val, str):  # check if value is a string
-                parts = val.replace('₹', '').split()  # remove ₹ and split into amount and unit
-                if len(parts) == 2:  # ensure both amount and unit exist
-                    amount, unit = parts
-                    amount = float(amount)  
-                    return amount / 100 if unit.lower() == 'lac' else amount  # convert lac to Cr
-            return None  # return None if invalid
-
         df['price'] = df['price'].apply(convert_price_to_cr).astype('float64')
 
         # Drop rows with missing prices

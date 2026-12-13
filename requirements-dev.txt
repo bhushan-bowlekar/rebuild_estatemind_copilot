@@ -8,3 +8,4 @@ lightgbm
 optuna
 category-encoders
 xgboost
+pytest
