@@ -2,6 +2,24 @@
 # app.py
 # ===============================
 
+# This script creates and runs a FastAPI application to serve property price predictions.
+
+# 1. Initializes DagsHub and connects to the MLflow tracking server.
+# 2. Loads model information and identifies the registered model with the @staging alias.
+# 3. Loads the model, preprocessor, category cleaner and target encoder from the same MLflow run.
+# 4. Uses local artifacts as a fallback if loading from the MLflow registry fails.
+# 5. Combines the preprocessor and trained model into a prediction pipeline.
+# 6. Defines the input schema using Pydantic to validate incoming property data.
+# 7. Creates FastAPI endpoints for the home page, health check and price prediction.
+# 8. Cleans incoming property data using the same cleaning logic used during training.
+# 9. Applies target encoding and preprocessing to the input data.
+# 10. Generates price predictions and converts log-transformed predictions back to the original price scale.
+# 11. Returns the predicted property price (in Cr) along with model metadata.
+# 12. Handles invalid property inputs and prediction errors using HTTP responses.
+# 13. Starts the FastAPI server using Uvicorn to serve predictions through API endpoints.
+
+# ===============================
+
 import os
 import json
 import joblib
