@@ -43,6 +43,7 @@ if not logger.handlers:
 # FUNCTIONS
 # =====================================================
 def load_data(data_path: Path) -> pd.DataFrame:
+    """Load the cleaned dataset from the specified path."""
     try:
         df = pd.read_csv(data_path)
         logger.info(f"Data loaded from {data_path} | Shape: {df.shape}")
@@ -53,6 +54,7 @@ def load_data(data_path: Path) -> pd.DataFrame:
 
 
 def split_data(data: pd.DataFrame, test_size: float, random_state: int):
+    """Split the dataset into training and testing datasets."""
     train_data, test_data = train_test_split(
         data,
         test_size=test_size,
@@ -62,11 +64,13 @@ def split_data(data: pd.DataFrame, test_size: float, random_state: int):
 
 
 def read_params(file_path: Path) -> dict:
+    """Read parameters from a YAML file and return them as a dictionary."""
     with open(file_path, "r") as f:
         return yaml.safe_load(f)
 
 
 def save_data(data: pd.DataFrame, save_path: Path) -> None:
+    """Save the DataFrame to a CSV file at the specified path."""
     data.to_csv(save_path, index=False)
 
 

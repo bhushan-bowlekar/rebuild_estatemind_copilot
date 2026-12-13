@@ -58,6 +58,7 @@ PARAMS_FILE_PATH = ROOT_PATH / "params.yaml"
 
 
 def read_params(file_path: Path = PARAMS_FILE_PATH) -> dict:
+    """Read parameters from a YAML file and return them as a dictionary."""
     with open(file_path, "r") as f:
         return yaml.safe_load(f)
 
@@ -71,7 +72,7 @@ TE_SMOOTHING = 0.5
 
 
 def build_te_cleaner() -> Pipeline:
-    """Cleans builder / project_name / location before target encoding (rare values -> __other__)."""
+    """Builds a pipeline for cleaning and preparing columns for target encoding."""
     return Pipeline([
         ("cat_clean", CategoryCleaner(cols=TE_COLS)),
         ("imputer", SimpleImputer(strategy="constant", fill_value="missing")),
@@ -80,11 +81,7 @@ def build_te_cleaner() -> Pipeline:
 
 
 def apply_te(X: pd.DataFrame, cleaner, te, te_cols: list = TE_COLS) -> pd.DataFrame:
-    """
-    Apply an already FITTED cleaner + TargetEncoder (no target needed).
-    Adds <col>_te columns and drops the original text columns.
-    Used by evaluation.py (train/test) and app.py (one API row).
-    """
+    """Apply the fitted target encoder to a new DataFrame."""
     X = X.copy()
 
     # API rows may not contain every column
@@ -148,7 +145,7 @@ knn_impute_scaling = ['distance_to_center_km']
 # PREPROCESSOR
 # ============================================================
 def build_preprocessor(knn_neighbors: int):
-    """Return a new, unfitted preprocessing ColumnTransformer."""
+    """Builds a ColumnTransformer that applies the appropriate preprocessing pipelines to each group of features."""
     property_type_pipeline = Pipeline([
         ('impute', SimpleImputer(strategy="most_frequent")),
         ('OHE', OneHotEncoder(handle_unknown='ignore', sparse_output=False))
@@ -215,6 +212,7 @@ def build_preprocessor(knn_neighbors: int):
 # FINAL ESTIMATOR
 # ============================================================
 def build_final_estimator(best_model_name: str, best_params: dict, random_state: int):
+    """Builds the final estimator based on the best model name and parameters."""
     if best_model_name == "LGBM":
         return LGBMRegressor(**best_params, random_state=random_state, n_jobs=1, verbosity=-1)
     elif best_model_name == "RF":
@@ -231,12 +229,14 @@ def build_final_estimator(best_model_name: str, best_params: dict, random_state:
 # METRICS
 # ============================================================
 def mean_absolute_percentage_error(y_true, y_pred):
+    """Calculate the Mean Absolute Percentage Error (MAPE) between true and predicted values."""
     y_true, y_pred = np.array(y_true), np.array(y_pred)
     denom = np.where(y_true == 0, 1e-8, y_true)
     return float(np.mean(np.abs((y_true - y_pred) / denom)) * 100)
 
 
 def calc_metrics(y_true, y_pred) -> dict:
+    """Calculate various regression metrics between true and predicted values."""
     mae = float(mean_absolute_error(y_true, y_pred))
     mse = float(mean_squared_error(y_true, y_pred))
     rmse = float(np.sqrt(mse))

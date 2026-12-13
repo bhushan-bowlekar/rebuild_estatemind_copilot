@@ -5,8 +5,7 @@
 # This script registers the final trained model in the MLflow Model Registry using DagsHub.
 #
 # 1. Loads MLflow run information (run_id, model_name, artifact_path, model_uri) from run_information.json.
-# 2. Uses the logged model URI saved by evaluation.py (models:/m-<id>). MLflow 3 stores models
-#    there, not in the run's artifacts/<artifact_path> folder.
+# 2. Uses the logged model URI saved by evaluation.py. 
 # 3. Checks whether the registered model already exists; creates it if it does not.
 # 4. Registers a new model version from that logged model (mlflow.register_model).
 # 5. Assigns the "staging" alias to the newly registered model version.
@@ -51,12 +50,14 @@ mlflow.set_registry_uri(TRACKING_URI)
 # Functions
 # =====================================================
 def load_model_information(file_path: Path) -> dict:
+    """read run_information.json and return its contents as a dictionary"""
     if not file_path.exists():
         raise FileNotFoundError(f"run_information.json not found at: {file_path}")
     with open(file_path, "r") as f:
         return json.load(f)
 
 def ensure_registered_model_exists(client: MlflowClient, model_name: str):
+    """Check if the registered model exists; if not, create it."""
     try:
         client.get_registered_model(model_name)
     except RestException as e:

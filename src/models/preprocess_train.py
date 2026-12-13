@@ -113,6 +113,9 @@ def add_fold_target_encoding(
     X_test_raw: pd.DataFrame = None,
     smoothing: float = TE_SMOOTHING
 ):
+    """Perform fold-safe target encoding on the specified columns.
+    This function fits a target encoder on the training fold and applies it to the validation fold and optionally the test set. 
+    It ensures that the target encoding is done in a way that prevents data leakage."""
     cleaner = clone(cleaner_pipeline)
 
     X_tr_clean = cleaner.fit_transform(X_tr_raw[te_cols])
@@ -148,6 +151,7 @@ def add_fold_target_encoding(
 # OPTUNA MODEL BUILD
 # ============================================================
 def build_model_from_trial(trial, model_name):
+    """Build a model based on the trial's hyperparameters and the specified model name."""
     if model_name == "LGBM":
         return LGBMRegressor(
             n_estimators      = trial.suggest_int("n_estimators", 300, 1500),
@@ -202,6 +206,7 @@ def build_model_from_trial(trial, model_name):
 
 
 def fit_model(model, model_name, X_tr, y_tr, X_val, y_val):
+    """Fit the model with early stopping for LGBM and XGB, or standard fitting for RF and ET."""
     if model_name == "XGB":
         model.set_params(early_stopping_rounds=EARLY_STOPPING_ROUNDS, eval_metric="mae")
         model.fit(X_tr, y_tr, eval_set=[(X_val, y_val)], verbose=False)
@@ -274,6 +279,7 @@ if __name__ == "__main__":
     best_per_family = {m: {"mae": np.inf, "params": None, "trial": None} for m in ["LGBM", "XGB", "RF", "ET"]}
 
     def objective(trial):
+        """Objective function for Optuna to minimize: average CV MAE for a given trial's model and hyperparameters."""
         model_name = trial.suggest_categorical("model", ["LGBM", "XGB", "RF", "ET"])
         model = build_model_from_trial(trial, model_name=model_name)
 

@@ -113,12 +113,14 @@ if not logger.handlers:
 # HELPERS
 # ============================================================
 def save_json(obj, path: Path):
+    """Save a dictionary as a JSON file."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w") as f:
         json.dump(obj, f, indent=4)
 
 
 def ensure_cols_exist(df: pd.DataFrame, cols: list, name="data"):
+    """Ensure that the required columns exist in the DataFrame."""
     missing = [c for c in cols if c not in df.columns]
     if missing:
         raise ValueError(f"Missing required columns in {name}: {missing}")

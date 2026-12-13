@@ -98,9 +98,10 @@ LOCAL_MODEL_PATH = ARTIFACTS_DIR / "final_model.joblib"   # local backup
 
 
 # =====================================================
-# HELPERS
+# FUNCTIONS
 # =====================================================
 def load_json(path: Path):
+    """Load a JSON file and return its contents as a dictionary."""
     if not path.exists():
         raise FileNotFoundError(f"Missing JSON file: {path}")
     with open(path, "r") as f:
@@ -108,15 +109,14 @@ def load_json(path: Path):
 
 
 def load_joblib(path: Path):
+    """Load a joblib file."""
     if not path.exists():
         raise FileNotFoundError(f"Missing Joblib file: {path}")
     return joblib.load(path)
 
 
 def print_df_debug(df: pd.DataFrame, title: str, max_rows: int = 1, max_cols: int = 60):
-    """
-    Print a dataframe snapshot (safe for 1 row).
-    """
+    """Print a DataFrame's shape, first rows, and top missing columns for debugging."""
     print("\n" + "=" * 80)
     print(f"DEBUG DF: {title}")
     print("=" * 80)
@@ -152,10 +152,7 @@ def print_df_debug(df: pd.DataFrame, title: str, max_rows: int = 1, max_cols: in
 # =====================================================
 
 def apply_te(X: pd.DataFrame) -> pd.DataFrame:
-    """
-    Apply target encoding using cleaner_full_for_te.pkl + te_full.pkl
-    (same function evaluation.py uses, from src/models/model_config.py)
-    """
+    """Apply the saved target encoder to the input DataFrame."""
     return apply_saved_te(X, cleaner_full, te_full, TE_COLS)
 
 
@@ -173,6 +170,7 @@ registry_uri = f"models:/{model_name}@{MODEL_ALIAS}"
 # LOAD MODEL + PREPROCESSOR + CLEANER + TE (one matching set)
 # =====================================================
 def load_mlflow_model(uri):
+    """Load the MLflow model based on the model name and URI."""
     best_model_name = model_name.replace("HomePrice_", "")   # "HomePrice_RF" -> "RF"
 
     if best_model_name == "LGBM":
@@ -184,16 +182,13 @@ def load_mlflow_model(uri):
 
 
 def load_from_run(run_id, file_name):
+    """Load an artifact (preprocessor, cleaner, TE) from a specific MLflow run."""
     local_path = mlflow.artifacts.download_artifacts(run_id=run_id, artifact_path=file_name)
     return joblib.load(local_path)
 
 
 def load_artifacts():
-    """
-    All 4 parts must come from the same training run.
-    1) MLflow: the run behind the registered alias
-    2) Fallback: local cache/ (all from the last dvc repro)
-    """
+    """Load the model, preprocessor, cleaner and TE from the same MLflow run."""
     print("Tracking URI:", mlflow.get_tracking_uri())
 
     # -------------------------------
@@ -601,29 +596,30 @@ app = FastAPI()
 
 @app.get("/")
 def home():
+    """Home endpoint to verify if the API is running."""
     return "Welcome to the Home Price Prediction API"
 
 
 @app.get("/health")
 def health():
+    """Health check endpoint to verify if the API is running."""
     return {"status": "ok"}
 
 
 @app.post("/predict")
 def predict(data: Data):
+    """Predict the price of a property based on the input data."""
     try:
         # ---------------------------------------------------------
         # 1) RAW INPUT DF
         # ---------------------------------------------------------
-        X_raw = pd.DataFrame([data.model_dump(by_alias=True)])
+        X_raw = pd.DataFrame([data.model_dump(by_alias=True)]) # Use by_alias to match the input schema
         print_df_debug(X_raw, "RAW INPUT (FROM REQUEST)")
 
         # ---------------------------------------------------------
         # 2) CLEAN RAW -> MODEL FEATURES
         # ---------------------------------------------------------
-        # invalid properties (rent/other, apartment, unsupported area unit,
-        # project size out of range) are dropped exactly like in training
-        # -> InvalidPropertyError -> 422 with the reason
+
         X_clean = perform_property_data_cleaning(X_raw)
 
         # ADD THIS LINE HERE:

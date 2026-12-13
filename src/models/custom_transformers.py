@@ -11,10 +11,12 @@ from sklearn.utils.validation import check_is_fitted
 
 
 class MultiLabelBinarizerTransformer(BaseEstimator, TransformerMixin):
+    """Custom transformer to apply MultiLabelBinarizer to specified columns."""
     def __init__(self, columns=None):
         self.columns = columns
 
     def fit(self, X, y=None):
+        """Fit the MultiLabelBinarizer for each specified column."""
         X_df = self._to_df(X)
 
         # if columns not provided, use input columns
@@ -31,6 +33,7 @@ class MultiLabelBinarizerTransformer(BaseEstimator, TransformerMixin):
         return self
 
     def _to_df(self, X):
+        """Convert input to DataFrame if it's not already one."""
         if isinstance(X, pd.DataFrame):
             return X
 
@@ -40,6 +43,7 @@ class MultiLabelBinarizerTransformer(BaseEstimator, TransformerMixin):
         return pd.DataFrame(X, columns=self.columns_)
 
     def transform(self, X):
+        """Transform the specified columns using the fitted MultiLabelBinarizer."""
         check_is_fitted(self, attributes=["fitted_"])
 
         X_df = self._to_df(X).copy()
@@ -60,12 +64,14 @@ class MultiLabelBinarizerTransformer(BaseEstimator, TransformerMixin):
 
 
 class FrequencyThresholdCategoriesTransformer(BaseEstimator, TransformerMixin):
+    """Custom transformer to replace infrequent categories in categorical columns with a specified label."""
     def __init__(self, thresholds=None, default_threshold=20, other_label="__other__"):
         self.thresholds = thresholds or {}
         self.default_threshold = default_threshold
         self.other_label = other_label
 
     def _to_df(self, X):
+        """Convert input to DataFrame if it's not already one."""
         # if already df, keep
         if isinstance(X, pd.DataFrame):
             return X
@@ -74,6 +80,7 @@ class FrequencyThresholdCategoriesTransformer(BaseEstimator, TransformerMixin):
         return pd.DataFrame(X, columns=self.columns_)
 
     def fit(self, X, y=None):
+        """Fit the transformer by determining valid categories based on frequency thresholds."""
         # force dataframe
         if isinstance(X, pd.DataFrame):
             self.columns_ = X.columns.tolist()
@@ -95,6 +102,7 @@ class FrequencyThresholdCategoriesTransformer(BaseEstimator, TransformerMixin):
         return self
 
     def transform(self, X):
+        """Transform the specified columns by replacing infrequent categories with the 'other' label."""
         check_is_fitted(self, attributes=["fitted_"])
 
         X_df = self._to_df(X).copy()
@@ -110,15 +118,18 @@ class FrequencyThresholdCategoriesTransformer(BaseEstimator, TransformerMixin):
 
 
 class MissingIndicatorAdder(BaseEstimator, TransformerMixin):
+    """Custom transformer to add a missing value indicator for a specified column."""
     def __init__(self, column):
         self.column = column
 
     def fit(self, X, y=None):
+        """Fit the transformer and store the feature names."""
         self.feature_names_in_ = X.columns.tolist()
         self.fitted_ = True
         return self
 
     def transform(self, X):
+        """Transform the DataFrame by adding a missing value indicator for the specified column."""
         check_is_fitted(self, attributes=["fitted_"])
 
         X = X.copy()
@@ -127,6 +138,7 @@ class MissingIndicatorAdder(BaseEstimator, TransformerMixin):
 
 
 class ImputeAndScaleAmenity(BaseEstimator, TransformerMixin):
+    """Custom transformer to impute and scale the 'assigned_amenities_score' column."""
     def __init__(self, column='assigned_amenities_score', n_neighbors=5):
 
         self.column = column
@@ -135,6 +147,7 @@ class ImputeAndScaleAmenity(BaseEstimator, TransformerMixin):
         self.scaler = StandardScaler()
 
     def fit(self, X, y=None):
+        """Fit the imputer and scaler on the specified column."""
         self.imputer.fit(X[[self.column]])
         imputed = self.imputer.transform(X[[self.column]])
         self.scaler.fit(imputed)
@@ -143,6 +156,7 @@ class ImputeAndScaleAmenity(BaseEstimator, TransformerMixin):
         return self
 
     def transform(self, X):
+        """Transform the DataFrame by imputing and scaling the specified column."""
         check_is_fitted(self, attributes=["fitted_"])
 
         X = X.copy()
@@ -152,6 +166,7 @@ class ImputeAndScaleAmenity(BaseEstimator, TransformerMixin):
 
 
 class ConstructionOrdinalEncoder(BaseEstimator, TransformerMixin):
+    """Custom transformer to encode the 'construction' column with ordinal values."""
     def __init__(self, column='construction', categories=None):
 
         self.column = column
@@ -163,12 +178,7 @@ class ConstructionOrdinalEncoder(BaseEstimator, TransformerMixin):
         )
 
     def _make_string(self, s: pd.Series) -> pd.Series:
-        """
-        Force safe string categories:
-        - None -> 'missing'
-        - NaN -> 'missing'
-        - non-string -> str(...)
-        """
+        """Convert a pandas Series to string type, handling missing values and whitespace."""
         s = s.copy()
         s = s.replace({None: np.nan})
         s = s.astype("string")  # pandas string dtype
@@ -177,6 +187,7 @@ class ConstructionOrdinalEncoder(BaseEstimator, TransformerMixin):
         return s
 
     def fit(self, X, y=None):
+        """Fit the ordinal encoder on the specified column after converting it to string type."""
         X = X.copy()
         X[self.column] = self._make_string(X[self.column])
         self.encoder.fit(X[[self.column]])
@@ -184,6 +195,7 @@ class ConstructionOrdinalEncoder(BaseEstimator, TransformerMixin):
         return self
 
     def transform(self, X):
+        """Transform the specified column using the fitted ordinal encoder."""
         check_is_fitted(self, attributes=["fitted_"])
 
         X = X.copy()
@@ -194,10 +206,12 @@ class ConstructionOrdinalEncoder(BaseEstimator, TransformerMixin):
 
 
 class CategoryCleaner(BaseEstimator, TransformerMixin):
+    """Transformer to clean categorical string columns by normalizing whitespace, special characters, and case."""
     def __init__(self, cols=None):
         self.cols = cols
 
     def fit(self, X, y=None):
+        """Fit the transformer by determining which columns to clean. If no columns are specified, it will clean all object-type columns."""
         if self.cols is None:
             self.cols = [c for c, dt in X.dtypes.items() if dt == "object"]
 
@@ -205,6 +219,7 @@ class CategoryCleaner(BaseEstimator, TransformerMixin):
         return self
 
     def transform(self, X):
+        """Transform the specified columns by cleaning the string values."""
         check_is_fitted(self, attributes=["fitted_"])
 
         X = X.copy()
