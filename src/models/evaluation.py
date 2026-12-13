@@ -46,7 +46,6 @@ os.environ["NUMEXPR_NUM_THREADS"] = "1"
 os.environ["VECLIB_MAXIMUM_THREADS"] = "1"
 
 import json
-import yaml
 import joblib
 import logging
 from pathlib import Path
@@ -57,16 +56,8 @@ import pandas as pd
 
 from sklearn import set_config
 from sklearn.base import clone
-from sklearn.pipeline import Pipeline
-from sklearn.compose import make_column_transformer
-from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
-from sklearn.preprocessing import OneHotEncoder, OrdinalEncoder, StandardScaler, MinMaxScaler
-from sklearn.impute import SimpleImputer, KNNImputer
-from sklearn.ensemble import RandomForestRegressor, ExtraTreesRegressor
 
 from category_encoders.target_encoder import TargetEncoder
-from lightgbm import LGBMRegressor
-from xgboost import XGBRegressor
 
 import mlflow
 import dagshub
@@ -75,6 +66,18 @@ import mlflow.lightgbm
 import mlflow.xgboost
 
 set_config(transform_output="pandas")
+
+# Shared column groups, preprocessor, TE cleaner, estimator builder and metrics
+from src.models.model_config import (
+    TE_COLS,
+    TE_SMOOTHING,
+    apply_te,
+    build_final_estimator,
+    build_preprocessor,
+    build_te_cleaner,
+    calc_metrics,
+    read_params,
+)
 
 # ============================================================
 # DAGSHUB + MLFLOW SETUP
@@ -109,30 +112,10 @@ if not logger.handlers:
 # ============================================================
 # HELPERS
 # ============================================================
-def mean_absolute_percentage_error(y_true, y_pred):
-    y_true, y_pred = np.array(y_true), np.array(y_pred)
-    denom = np.where(y_true == 0, 1e-8, y_true)
-    return float(np.mean(np.abs((y_true - y_pred) / denom)) * 100)
-
-
-def calc_metrics(y_true, y_pred):
-    mae = float(mean_absolute_error(y_true, y_pred))
-    mse = float(mean_squared_error(y_true, y_pred))
-    rmse = float(np.sqrt(mse))
-    r2 = float(r2_score(y_true, y_pred))
-    mape = mean_absolute_percentage_error(y_true, y_pred)
-    return {"MAE": mae, "MSE": mse, "RMSE": rmse, "R2": r2, "MAPE": mape}
-
-
 def save_json(obj, path: Path):
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w") as f:
         json.dump(obj, f, indent=4)
-
-
-def read_params(file_path: Path) -> dict:
-    with open(file_path, "r") as f:
-        return yaml.safe_load(f)
 
 
 def ensure_cols_exist(df: pd.DataFrame, cols: list, name="data"):
@@ -143,8 +126,7 @@ def ensure_cols_exist(df: pd.DataFrame, cols: list, name="data"):
 # ============================================================
 # CONFIG FROM params.yaml
 # ============================================================
-params_file_path = Path(__file__).resolve().parent.parent.parent / "params.yaml"
-train_params = read_params(params_file_path)["Train"]
+train_params = read_params()["Train"]
 
 TARGET = train_params["target_col"]
 RANDOM_STATE = int(train_params["random_state"])
@@ -152,162 +134,11 @@ KNN_NEIGH = int(train_params["knn_neighbors"])
 
 
 # ============================================================
-# TRANSFORMERS
+# PREPROCESSING (defined once in src/models/model_config.py)
 # ============================================================
-from src.models.custom_transformers import (
-    MultiLabelBinarizerTransformer,
-    FrequencyThresholdCategoriesTransformer,
-    MissingIndicatorAdder,
-    ImputeAndScaleAmenity,
-    ConstructionOrdinalEncoder,
-    CategoryCleaner,
-)
-
-# ============================================================
-# SAME COLUMN SETUP (from preprocess_train)
-# ============================================================
-
-te_cols = ["builder", "project_name", "location"]
-freq_thresholds = {"project_name": 50, "builder": 20, "location": 20}
-
-features_to_fill_knn = [
-    'project_in_acres','area','education_mean_km','education_min_km',
-    'transport_mean_km','transport_min_km','shopping_centre_mean_km','shopping_centre_min_km',
-    'overall_min_mean_km','overall_avg_mean_km','overall_min_min_km','overall_avg_min_km',
-    'available_units','towers','flat_on_floor','total_floor','bath','parking',
-    'commercial_hub_mean_km','commercial_hub_min_km','balcony','bath_bed_ratio','bed_area_ratio',
-    'bed_bath_ratio','bed_balcony_ratio','project_density','compactness_ratio','floor_ratio','remaining_floors',
-    'area_per_bedroom','area_per_bathroom','area_per_balcony','area_per_parking','balcony_to_bed_ratio',
-    'parking_to_bed_ratio','lift_to_total_floor_ratio',"water_availability_hours","locality_rank",
-    "locality_rating","locality_review_count","environment_rating","commuting_rating",
-    "places_of_interest_rating","project_age_months"
-]
-features_to_fill_iterative = ['lattitude','longitude']
-features_to_fill_median = ['lift']
-
-impute_mf_and_OHE = ['property_type']
-impute_mf_and_ordinal_encode = ['status','furnish']
-ordinal_categories = [['under construction','ongoing','ready to move'],
-                      ['unfurnished','semi-furnished','furnished']]
-
-impute_missing_and_OHE = ['ownership','facing']
-impute_missing_and_multilable = ['overlooking','extra_rooms','flooring']
-
-assignweight_missingindicator_KNNimputation_minmaxscale = ['assigned_amenities_score']
-
-missingindicator_ordinal_encode = ['construction']
-construction_categories = [[
-    'missing','under construction','new construction','less than 5 years',
-    '5 to 10 years','10 to 15 years','15 to 20 years','above 20 years'
-]]
-
-onehotencode = ['city','seller']
-
-min_max_scaling = [
-    'education_within_2km','transport_within_2km','shopping_centre_within_2km',
-    'commercial_hub_within_2km','hospital_within_2km','tourist_within_2km','total_within_2km'
-]
-knn_impute_scaling = ['distance_to_center_km']
-
-
-# ============================================================
-# PIPELINES
-# ============================================================
-builder_location_project_name_pipeline = Pipeline([
-    ("cat_clean", CategoryCleaner(cols=te_cols)),
-    ("imputer", SimpleImputer(strategy="constant", fill_value="missing")),
-    ("clip", FrequencyThresholdCategoriesTransformer(thresholds=freq_thresholds)),
-])
-
-property_type_pipeline = Pipeline([
-    ('impute', SimpleImputer(strategy="most_frequent")),
-    ('OHE', OneHotEncoder(handle_unknown='ignore', sparse_output=False))
-])
-
-status_furnish_pipeline = Pipeline([
-    ('impute', SimpleImputer(strategy="most_frequent")),
-    ('ordinal_encode', OrdinalEncoder(
-        categories=ordinal_categories,
-        handle_unknown='use_encoded_value',
-        unknown_value=-1
-    ))
-])
-
-ownership_facing_pipeline = Pipeline([
-    ('impute', SimpleImputer(strategy="constant", fill_value="missing")),
-    ('OHE', OneHotEncoder(handle_unknown='ignore', sparse_output=False))
-])
-
-overlooking_extra_rooms_flooring_pipeline = Pipeline(steps=[
-    ("impute", SimpleImputer(strategy="constant", fill_value="missing")),
-    ("multilable", MultiLabelBinarizerTransformer())   
-])
-
-
-assigned_amenities_pipeline = Pipeline([
-    ('add_missing_indicator', MissingIndicatorAdder(column='assigned_amenities_score')),
-    ('impute_and_scale', ImputeAndScaleAmenity(column='assigned_amenities_score', n_neighbors=KNN_NEIGH))
-])
-
-construction_pipeline = Pipeline([
-    ('add_missing_indicator', MissingIndicatorAdder(column='construction')),
-    ('ordinal_encode', ConstructionOrdinalEncoder(column='construction', categories=construction_categories))
-])
-
-city_seller_pipeline = OneHotEncoder(handle_unknown='ignore', sparse_output=False)
-
-distance_to_center_km_pipeline = Pipeline([
-    ('impute', KNNImputer(n_neighbors=KNN_NEIGH)),
-    ('scaler', MinMaxScaler())
-])
-
-within2km_pipeline = Pipeline([("scaler", StandardScaler())])
-
-preprocessor = make_column_transformer(
-    (KNNImputer(n_neighbors=KNN_NEIGH), features_to_fill_knn),
-    (SimpleImputer(strategy="median"), features_to_fill_iterative),
-    (SimpleImputer(strategy="median"), features_to_fill_median),
-    (property_type_pipeline, impute_mf_and_OHE),
-    (status_furnish_pipeline, impute_mf_and_ordinal_encode),
-    (ownership_facing_pipeline, impute_missing_and_OHE),
-    (overlooking_extra_rooms_flooring_pipeline, impute_missing_and_multilable),
-    (assigned_amenities_pipeline, assignweight_missingindicator_KNNimputation_minmaxscale),
-    (construction_pipeline, missingindicator_ordinal_encode),
-    (city_seller_pipeline, onehotencode),
-    (distance_to_center_km_pipeline, knn_impute_scaling),
-    (within2km_pipeline, min_max_scaling),
-    remainder=SimpleImputer(strategy="median"),
-    verbose_feature_names_out=False,
-    n_jobs=1
-)
-
-
-# ============================================================
-# MODEL BUILD
-# ============================================================
-def build_final_estimator(best_model_name: str, best_params: dict, random_state: int = RANDOM_STATE):
-    if best_model_name == "LGBM":
-        return LGBMRegressor(**best_params, random_state=random_state, n_jobs=1, verbosity=-1)
-    elif best_model_name == "RF":
-        return RandomForestRegressor(**best_params, random_state=random_state, n_jobs=1)
-    elif best_model_name == "ET":
-        return ExtraTreesRegressor(**best_params, random_state=random_state, n_jobs=1)
-    elif best_model_name == "XGB":
-        return XGBRegressor(**best_params, random_state=random_state, n_jobs=1, verbosity=0, tree_method="hist")
-    else:
-        raise ValueError(f"Unknown model: {best_model_name}")
-
-
-def apply_te_with_artifacts(X: pd.DataFrame, cleaner_full, te_full, te_cols_: list):
-    X = X.copy()
-    X_clean = cleaner_full.transform(X[te_cols_].copy())
-    X_te_df = te_full.transform(X_clean)
-
-    for col in te_cols_:
-        X[f"{col}_te"] = X_te_df[col].values
-
-    X = X.drop(columns=te_cols_, errors="ignore")
-    return X
+te_cols = TE_COLS
+builder_location_project_name_pipeline = build_te_cleaner()
+preprocessor = build_preprocessor(KNN_NEIGH)
 
 
 # ============================================================
@@ -370,12 +201,12 @@ if __name__ == "__main__":
     y_train_log = np.log1p(y_train)
     X_train_clean = cleaner_full_for_te.transform(X_train[te_cols])
 
-    te_full = TargetEncoder(smoothing=0.5)
+    te_full = TargetEncoder(smoothing=TE_SMOOTHING)
     te_full.fit(X_train_clean, y_train_log)
 
     # Apply TE
-    X_train_stage3 = apply_te_with_artifacts(X_train, cleaner_full_for_te, te_full, te_cols)
-    X_test_stage3 = apply_te_with_artifacts(X_test, cleaner_full_for_te, te_full, te_cols)
+    X_train_stage3 = apply_te(X_train, cleaner_full_for_te, te_full, te_cols)
+    X_test_stage3 = apply_te(X_test, cleaner_full_for_te, te_full, te_cols)
 
     # Fit PREPROCESSOR
     preproc = clone(preprocessor)
@@ -477,21 +308,28 @@ if __name__ == "__main__":
         logger.info(f"Logging {best_model_name} model to MLflow...")
 
         if best_model_name == "LGBM":
-            mlflow.lightgbm.log_model(
+            model_info = mlflow.lightgbm.log_model(
                 final_model,
                 name=ARTIFACT_PATH
             )
         elif best_model_name == "XGB":
-            mlflow.xgboost.log_model(
+            model_info = mlflow.xgboost.log_model(
                 final_model,
                 name=ARTIFACT_PATH
             )
         else:  # RF or ET
-            mlflow.sklearn.log_model(
+            model_info = mlflow.sklearn.log_model(
                 sk_model=final_model,
                 name=ARTIFACT_PATH,
                 skops_trusted_types=["sklearn.tree._tree.Tree"]
             )
+
+        # MLflow 3 stores the model as a "logged model" (models:/m-<id>), NOT inside
+        # the run's artifacts/<ARTIFACT_PATH> folder. Save its URI so register_model.py
+        # registers the real model location.
+        run_info["model_uri"] = model_info.model_uri
+        save_json(run_info, run_info_path)
+        logger.info(f"Logged model URI: {model_info.model_uri}")
 
 
         # Log other supporting artifacts

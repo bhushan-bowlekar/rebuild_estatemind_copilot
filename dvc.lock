@@ -9,8 +9,8 @@ stages:
       size: 49763296
     - path: src/data/data_cleaning.py
       hash: md5
-      md5: 0e00fb19018c3796400457869313107b
-      size: 79958
+      md5: 44a2ace15234dc4a98027adcc33862e4
+      size: 79248
     outs:
     - path: data/cleaned/property_cleaned.csv
       hash: md5
@@ -53,12 +53,16 @@ stages:
       size: 4383794
     - path: src/models/custom_transformers.py
       hash: md5
-      md5: be7e9ad43bd4749e7758476f87c66c42
-      size: 9600
+      md5: 91f0777b247cd4e9bc4fac2ce3704a81
+      size: 6956
+    - path: src/models/model_config.py
+      hash: md5
+      md5: 7a130b3b9e3f6729987021c5981551b9
+      size: 9879
     - path: src/models/preprocess_train.py
       hash: md5
-      md5: 54070f54470eb3f02577f32a0a4f2100
-      size: 26467
+      md5: 2743d2eeb74a78643a281be651c56831
+      size: 19790
     params:
       params.yaml:
         Train.cv_folds: 2
@@ -78,7 +82,7 @@ stages:
       size: 120
     - path: cache/artifacts_auto/optuna_study_auto.pkl
       hash: md5
-      md5: f9af895549b2ecc306e5e7a2f71cb796
+      md5: 1f7e1ce99d45a0fc4b9305771876d12c
       size: 13993
     - path: cache/predictions/oof_preds_log_baseline.pkl
       hash: md5
@@ -105,12 +109,16 @@ stages:
       size: 4383794
     - path: src/models/custom_transformers.py
       hash: md5
-      md5: be7e9ad43bd4749e7758476f87c66c42
-      size: 9600
+      md5: 91f0777b247cd4e9bc4fac2ce3704a81
+      size: 6956
     - path: src/models/evaluation.py
       hash: md5
-      md5: 42f5079239d9654a835305d10ebbfea9
-      size: 19567
+      md5: ccf36b2f9ab74701d0dcf0189c45a21a
+      size: 12506
+    - path: src/models/model_config.py
+      hash: md5
+      md5: 7a130b3b9e3f6729987021c5981551b9
+      size: 9879
     params:
       params.yaml:
         Train.knn_neighbors: 5
@@ -119,7 +127,7 @@ stages:
     outs:
     - path: cache/artifacts_auto/cleaner_full_for_te.pkl
       hash: md5
-      md5: fe6a41a3ea7149af14960ef9c627ac40
+      md5: 041b8fe51818c2fb29f02c4adad5b85f
       size: 3817
     - path: cache/artifacts_auto/final_model.joblib
       hash: md5
@@ -147,21 +155,21 @@ stages:
       size: 231182
     - path: cache/run_information.json
       hash: md5
-      md5: e013ef2df8e2e0562dd6900df09ea2dd
-      size: 120
+      md5: 09216e2ab612fdf08fc57dcf3c9d451f
+      size: 184
   register_model:
     cmd: python -m src.models.register_model
     deps:
     - path: cache/run_information.json
       hash: md5
-      md5: e013ef2df8e2e0562dd6900df09ea2dd
-      size: 120
+      md5: 09216e2ab612fdf08fc57dcf3c9d451f
+      size: 184
     - path: src/models/register_model.py
       hash: md5
-      md5: 4a7618380c632627fa39112f84e0034d
-      size: 4492
+      md5: e00f74f50739e40ef5e1bdd1ed45d355
+      size: 5038
     outs:
     - path: cache/model_registry/registered_model_info.json
       hash: md5
-      md5: 9a7452571d0d1039f35990eb7e183bc2
-      size: 265
+      md5: 4db43c3502832e61063ca0d698402fa3
+      size: 208

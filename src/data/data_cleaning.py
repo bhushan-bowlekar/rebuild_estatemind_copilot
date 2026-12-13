@@ -1,6 +1,23 @@
 # ===============================
 # data_cleaning.py
 # ===============================
+#
+# ONE cleaning module used by BOTH:
+#   1. DVC training pipeline  -> python -m src.data.data_cleaning
+#                                (perform_property_data_cleaning(df, training=True))
+#   2. FastAPI app.py         -> perform_property_data_cleaning(X_raw)   (training=False)
+#
+# Every column transformation is identical in both modes, so the API sees
+# exactly the same features the model was trained on.
+# Invalid rows (unsupported area unit, project size out of range, rent/other,
+# apartment, known bad ids) are dropped in BOTH modes.
+# The only training-only steps are:
+#   - price parsing / dropping rows without price (the API has no price)
+#   - the "extra all-NaN columns" check (it removes columns, not rows; on one
+#     API row it would delete real feature columns)
+# In prediction mode perform_property_data_cleaning raises InvalidPropertyError
+# with the reason when every input row was dropped.
+# ===============================
 
 
 import numpy as np
@@ -11,7 +28,7 @@ import ast
 import logging
 
 # =====================================================
-# LOGGER SETUP (same style as first script)
+# LOGGER SETUP
 # =====================================================
 logger = logging.getLogger("property_data_cleaning")
 logger.setLevel(logging.INFO)
@@ -26,6 +43,45 @@ handler.setFormatter(formatter)
 
 if not logger.handlers:
     logger.addHandler(handler)
+
+
+# Columns that are empty in the raw training data. They are dropped by name so
+# that a single API row (where almost every column is empty) is treated the same way.
+ALL_NAN_COLUMNS = [
+    'bb_unfurnished', 'leftbb_unfurnished',
+    'bb_semi-furnished', 'leftbb_semi-furnished',
+    'bb_furnished', 'leftbb_furnished',
+    '5 bhk villa', 'many_plot area'
+]
+
+
+# =====================================================
+# HELPERS
+# =====================================================
+def text_col(df: pd.DataFrame, col: str) -> pd.Series:
+    """
+    Return a column as object dtype so the .str accessor always works.
+    In training the column is already text; in the API a single empty value
+    arrives as float NaN, which would break .str. Values are not changed.
+    """
+    if col not in df.columns:
+        df[col] = np.nan
+    return df[col].astype(object)
+
+
+class InvalidPropertyError(ValueError):
+    """Raised in prediction mode when the input property is removed by cleaning."""
+
+
+def drop_rows(df: pd.DataFrame, bad_mask: pd.Series, reason: str, dropped_reasons: list) -> pd.DataFrame:
+    """Drop rows where bad_mask is True (same in training and prediction) and record why."""
+    bad_mask = bad_mask.fillna(False).astype(bool)
+    if not bad_mask.any():
+        return df
+    logger.info(f"Dropping {int(bad_mask.sum())} rows: {reason}")
+    dropped_reasons.append(reason)
+    return df[~bad_mask]
+
 
 # =====================================================
 # LOAD DATA
@@ -43,148 +99,153 @@ def load_data(data_path: Path) -> pd.DataFrame:
 # =====================================================
 # BASIC CLEANING
 # =====================================================
-def basic_cleaning(data : pd.DataFrame):
-    logger.info("Starting basic property data cleaning")
+def basic_cleaning(data: pd.DataFrame, training: bool = False) -> pd.DataFrame:
+    logger.info(f"Starting basic property data cleaning | training={training}")
+    dropped_reasons = []  # why rows were dropped (used for the API error message)
     df = data.copy()
-    
+
+    if df.empty:
+        raise ValueError("No input rows provided.")
+
     #convert column names into lowercase
     df.columns = df.columns.str.lower()
 
+    # If two input columns become the same name after lowercasing (can happen with
+    # API payloads), merge them into one column keeping the first non-null value.
+    duplicate_cols = df.columns[df.columns.duplicated()].unique().tolist()
+    if duplicate_cols:
+        logger.warning(f"Duplicate columns after lowercasing, merging: {duplicate_cols}")
+        merged = {col: df.loc[:, df.columns == col].bfill(axis=1).iloc[:, 0] for col in duplicate_cols}
+        df = df.loc[:, ~df.columns.duplicated()].copy()
+        for col, values in merged.items():
+            df[col] = values
+
     #drop unwanted columns
-    df.drop(['@id','@type','bhk_type' ,'locality_url','md_booking amount','md_loan offered','ap_price','ap_price per sqft','ap_configuration',
+    df = df.drop(['@id','@type','bhk_type' ,'locality_url','md_booking amount','md_loan offered','ap_price','ap_price per sqft','ap_configuration',
               'ap_pjt_url','ap_ratings','ap_reviews_by','headings_with_ratings','aboutpjt_bhk','2 bhk flat',
               '3 bhk flat','1 bhk flat','studio apartment','4 bhk flat','5 bhk flat', 
               'multistorey apartment', '3 bhk villa', '4 bhk villa', 'residential plot', '2 bhk builder', '3 bhk builder','4 bhk penthouse','5 bhk penthouse', 
-              '6 bhk flat','rent','commercial office space','3 bhk penthouse'],axis=1,inplace=True) 
-    #'md_water availability',  'locality_url_review', 'liv_environment','liv_commuting', 'liv_places of interest','md_status of electricity',
-    #'md_landmarks', 'md_authority approval', 'md_rera id', 'aboutpjt_launch date'
+              '6 bhk flat','rent','commercial office space','3 bhk penthouse'],axis=1,errors="ignore")
 
     # --- Rename columns for clarity ---
-    df.rename(columns={
+    df = df.rename(columns={
         'md_water availability': 'water_availability_hours',
         'locality_url_review': 'locality_review_count',
         'liv_environment': 'environment_rating',
         'liv_commuting': 'commuting_rating',
         'liv_places of interest': 'places_of_interest_rating',
-        'md_status of electricity': 'electricity_availability_hours',
-        'md_landmarks': 'nearby_landmarks',
-        'md_authority approval': 'authority_approval',
-        'md_rera id': 'rera_id',
         'aboutpjt_launch date': 'project_launch_date',
-        'locality_rank': 'locality_rank',
         'locality_url_rating': 'locality_rating'
-    }, inplace=True)
-    
-    #drop duplicate rows
-    df.drop_duplicates(inplace=True)
-    
-    #delete column which have all nan values
-    df.dropna(axis=1, how='all', inplace=True)
+    })
 
-    df[df.select_dtypes('object').columns] = df.select_dtypes('object').apply(
+    #drop duplicate rows
+    df = df.drop_duplicates()
+
+    # These raw columns were only used for features that are dropped at the end
+    # (emi, costpersqft, powercut_hours, authority_approval_clean, rera_id_grouped,
+    # nearby_landmarks, price_category), so they are dropped here instead.
+    df = df.drop(columns=['emi', 'md_status of electricity', 'md_authority approval', 'md_rera id', 'md_landmarks'],
+                 errors="ignore")
+
+    #delete columns which have all nan values (fixed list, so one API row behaves like training)
+    df = df.drop(columns=ALL_NAN_COLUMNS, errors="ignore")
+    if training:
+        extra_empty = df.columns[df.isna().all()].tolist()
+        if extra_empty:
+            logger.warning(f"Extra all-NaN columns in training data, dropping: {extra_empty}. Add them to ALL_NAN_COLUMNS.")
+            df = df.drop(columns=extra_empty)
+
+    # make all string column values lowercase
+    text_cols = df.select_dtypes(include=['object', 'str']).columns
+    df[text_cols] = df[text_cols].apply(
         lambda col: col.map(lambda x: x.lower() if isinstance(x, str) else x)
     )
 
+    # make sure every raw column used below exists (API payloads may omit some)
+    required_raw_cols = [
+        'numberofrooms', 'bb_beds', 'leftbb_beds', 'bb_bed', 'leftbb_bed',
+        'bb_baths', 'leftbb_baths', 'bb_bath', 'leftbb_bath',
+        'bb_covered-parking', 'leftbb_covered-parking', 'many_car parking', 'leftmany_car parking',
+        'many_carpet area', 'leftmany_carpet area', 'leftmany_super built-up area', 'many_super built-up area', 'area',
+        'many_floor', 'leftmany_floor', 'md_floors allowed for construction',
+        'many_lifts', 'md_lift', 'leftmany_lifts', 'many_lift', 'leftmany_lift',
+        'bb_balcony', 'leftbb_balcony', 'bb_balconies', 'leftbb_balconies',
+        'geo', 'aboutpjt_project size', 'water_availability_hours',
+        'environment_rating', 'commuting_rating', 'places_of_interest_rating', 'project_launch_date',
+        'many_developer', 'leftmany_developer', 'ap_buildr', 'ap_pjt_name', 'many_project', 'leftmany_project',
+        'md_furnishing', 'many_furnished status', 'leftmany_furnished status', 'address', 'md_address',
+        'many_transaction type', 'leftmany_transaction type', 'many_status', 'leftmany_status',
+        'md_age of construction', 'md_additional rooms', 'leftmany_facing', 'many_facing',
+        'potentialaction', 'md_overlooking', 'name', 'id',
+    ]
+    for c in required_raw_cols:
+        if c not in df.columns:
+            df[c] = np.nan
+
     #--------------------------------------------------------------------------------------------------------------------------------------------------------------
-    import pandas as pd
     #function 1
-    def check_more_than_one_value_in_column(df, cols, new_col_name, col_name):
-        # Step 1: Create a boolean column to check if more than one value (non-NaN) is filled in the specified columns
+    def check_more_than_one_value_in_column(df, cols, new_col_name, col_name):  
+        """
+        Combine several source columns into one, taking the first non-NaN value per row.
+        (Original code left the whole column as lists if any row had conflicting values;
+        that never happened in training data, and lists would break the model, so we
+        now log the conflict and still take the first value.)
+        """
         df[new_col_name] = df[cols].notna().sum(axis=1) > 1
-    
-        # Step 2: Combine all values from the specified columns into a list for each row
-        def combine_values():
-            df[col_name] = [list(values) for values in zip(*[df[col] for col in cols])]
-    
-        combine_values()
-    
-        found_distinct = False
-    
-        # Step 3: If any row has more than one value
-        if df[new_col_name].any():
-            for index, row in df[col_name].items():
-                non_nan_vals = [val for val in row if pd.notna(val)]
-                # Step 4: If more than one unique value found in the row, print that row
-                if len(set(non_nan_vals)) > 1: #take rows which have more than one unique value 
-                    print(f"Row {index} has multiple distinct non-NaN values: {row}") 
-                    found_distinct = True  #if get more than 1 distinct value then below thing wont run
-    
-        # Step 5: If no row has more than one unique value, safely pick the first non-NaN value
-        if not found_distinct:
-            df[col_name] = df[col_name].apply(lambda row: next((val for val in row if pd.notna(val)), None))
-    
+        values = [list(v) for v in zip(*[df[col] for col in cols])]
+
+        for index, row in zip(df.index, values):
+            non_nan_vals = [val for val in row if pd.notna(val)]
+            if len(set(non_nan_vals)) > 1:
+                logger.warning(f"{col_name}: row {index} has multiple distinct values {row}, using the first one")
+
+        df[col_name] = [next((val for val in row if pd.notna(val)), None) for row in values]
+
     #--------------------------------------------------------------------------------------------------------------------------------------------------------------
     
     #function2
     def combine_first_valid(df, source_cols, new_col_name):
         """
         Create a new column with the first valid (non-null, non-'nan', non-empty) value 
-        across the specified source columns.
+        across the specified source columns. Missing stays NaN (never the string 'nan').
         """
-        # Combine columns into new_col_name using first valid value per row
-        df[new_col_name] = df[source_cols].apply(
+        combined = df[source_cols].apply(
             lambda row: next(
                 (str(x) for x in row if pd.notna(x) and str(x).strip().lower() != 'nan' and str(x).strip() != ''),
                 np.nan
             ),
             axis=1
-        )
-        
+        ).astype(object)
+
         # Normalize the new column's casing and whitespace
-        df[new_col_name] = df[new_col_name].str.strip().str.lower()
-    
+        df[new_col_name] = combined.map(lambda x: x.strip().lower() if isinstance(x, str) else np.nan)
+
         # Drop the source columns
-        df.drop(columns=source_cols, inplace=True)
+        df = df.drop(columns=source_cols)
     
         return df
 
     #--------------------------------------------------------------------------------------------------------------------------------------------------------------
-    
-    #emi
-    converted_emi = []
-
-    for emi_n in df['emi']:
-        if isinstance(emi_n, str):  # Check if emi_n is a string
-            if 'k' in emi_n:
-                # Convert from thousands to lakhs
-                converted_emi.append(float(emi_n.replace('k', '')) / 100)
-            elif 'l' in emi_n:
-                # No change needed for lakhs
-                converted_emi.append(float(emi_n.replace('l', '')))
-            else:
-                # Convert rupees to lakhs
-                converted_emi.append(float(emi_n) / 100000)
-        else:
-            # If it's already a float, convert rupees to lakhs
-            converted_emi.append(emi_n / 100000)
-    
-    # Add the converted values to the DataFrame
-    df['converted_emi'] = converted_emi
-    df = df.drop(['emi'], axis=1)
-    df.rename(columns={'converted_emi': 'emi'}, inplace=True)
-        
-    #--------------------------------------------------------------------------------------------------------------------------------------------------------------
     # numerical column
     #--------------------------------------------------------------------------------------------------------------------------------------------------------------
 
-    #price
-    def convert_price_to_cr(val):
-        if isinstance(val, str):  # check if value is a string
-            parts = val.replace('₹', '').split()  # remove ₹ and split into amount and unit
-            if len(parts) == 2:  # ensure both amount and unit exist
-                amount, unit = parts
-                amount = float(amount)  
-                return amount / 100 if unit.lower() == 'lac' else amount  # convert lac to Cr
-        return None  # return None if invalid
-    
-    # Apply conversion
-    df['price'] = df['price'].apply(convert_price_to_cr)
+    #price (target) - training only. The API has no price, so it is removed there.
+    if training:
+        def convert_price_to_cr(val):
+            if isinstance(val, str):  # check if value is a string
+                parts = val.replace('₹', '').split()  # remove ₹ and split into amount and unit
+                if len(parts) == 2:  # ensure both amount and unit exist
+                    amount, unit = parts
+                    amount = float(amount)  
+                    return amount / 100 if unit.lower() == 'lac' else amount  # convert lac to Cr
+            return None  # return None if invalid
 
-    #datatype to float
-    df['price'] = df['price'].astype('float64')
-    
-    # Drop rows with missing prices
-    df = df.dropna(subset=['price'])
+        df['price'] = df['price'].apply(convert_price_to_cr).astype('float64')
+
+        # Drop rows with missing prices
+        df = df.dropna(subset=['price'])
+    else:
+        df = df.drop(columns=['price'], errors="ignore")
 
     #--------------------------------------------------------------------------------------------------------------------------------------------------------------
     
@@ -198,154 +259,103 @@ def basic_cleaning(data : pd.DataFrame):
 
     #--------------------------------------------------------------------------------------------------------------------------------------------------------------
     
-    import re
     #parking
-    # Convert 'leftmany_car parking' into sum of all digits
-    df['leftmany_car parking'] = df['leftmany_car parking'].apply(
-        lambda x: sum(map(int, re.findall(r'\d+', str(x)))) if pd.notna(x) else np.nan
-    )
-    
-    # Convert 'many_car parking' into sum of all digits
-    df['many_car parking'] = df['many_car parking'].apply(
-        lambda x: sum(map(int, re.findall(r'\d+', str(x)))) if pd.notna(x) else np.nan
-    )
-    
-    # Take max across the four parking columns
-    df['parking'] = df[
-        ['bb_covered-parking', 'leftbb_covered-parking', 'many_car parking', 'leftmany_car parking']
-    ].apply(
-        lambda row: np.nanmax(row.values) if pd.notna(row).any() else np.nan,
-        axis=1
-    )
+    # 'many_car parking' / 'leftmany_car parking' are text like "1 covered, 2 open" -> sum of all digits
+    for col in ['leftmany_car parking', 'many_car parking']:
+        df[col] = df[col].apply(
+            lambda x: sum(map(int, re.findall(r'\d+', str(x)))) if pd.notna(x) else np.nan
+        )
+
+    parking_cols = ['bb_covered-parking', 'leftbb_covered-parking', 'many_car parking', 'leftmany_car parking']
+    df[parking_cols] = df[parking_cols].apply(pd.to_numeric, errors="coerce")
+
+    # Take max across the four parking columns (NaN if all are NaN)
+    df['parking'] = df[parking_cols].max(axis=1, skipna=True)
 
     #--------------------------------------------------------------------------------------------------------------------------------------------------------------
     
-    #area and costpersqft     
+    #area
+
+    def leading_number(x):
+        """extracts the number at the start of a text value and returns it as a float."""
+        if isinstance(x, str):
+            m = re.match(r'^([\d,\.]+)', x)
+            if m:
+                return float(m.group(1).replace(',', ''))
+        return np.nan
 
     #combine_first Update null elements with value in the same location in other.
-    df['area_work'] = df["many_carpet area"].combine_first(df["leftmany_carpet area"])
+    area_work = text_col(df, "many_carpet area").combine_first(text_col(df, "leftmany_carpet area")).astype(object)
+    df["carpet_area"] = area_work.apply(leading_number) # Extract leading number from the string
+    df['area_unit'] = area_work.str.extract(r'/([^/]+)$')[0] # Extract unit from the end of the string
 
-
-    # Extract carpet area features
-    df["carpet_area"] = df["area_work"].apply(lambda x: float(re.match(r'([\d,\.]+)', x).group(1).replace(',', '')) if pd.notna(x) and re.match(r'^[\d,\.]+', x) else None) 
-    df['costpersqft'] = df['area_work'].str.extract(r'₹([\d,\.]+)')[0].str.replace(',', '').astype(float)
-    df['area_unit'] = df['area_work'].str.extract(r'/([^/]+)$')
-    
-    # Remove unwanted area units
-    df = df[~df['area_unit'].isin(['sqm', 'kanal'])]
-    
     # Combine super built-up area
-    df['super_build_area_work'] = df["leftmany_super built-up area"].combine_first(df["many_super built-up area"])
-    
-    
-    # Extract super built-up features
-    df['initial_unit'] = df['super_build_area_work'].apply(lambda x: ''.join([char for char in str(x)[re.match(r'\d+', str(x)).end():] if char.isalpha()])[:4] if isinstance(x, str) else None)
-    df = df[~df['initial_unit'].isin(['sqms', 'sqyr'])]
-    df["super_build_up_area"] = df["super_build_area_work"].apply(lambda x: float(re.match(r'([\d,\.]+)', x).group(1).replace(',', '')) if pd.notna(x) and re.match(r'^[\d,\.]+', x) else None)
-    df['super_build_up_costpersqft'] = df['super_build_area_work'].str.extract(r'₹([\d,\.]+)')[0].str.replace(',', '').astype(float)
-    df['super_built_up_area_unit'] = df['super_build_area_work'].str.extract(r'/([^/]+)$')
-    
+    super_work = text_col(df, "leftmany_super built-up area").combine_first(text_col(df, "many_super built-up area")).astype(object)
+    df['initial_unit'] = super_work.apply( # Extract unit from the end of the string
+        lambda x: ''.join([char for char in x[re.match(r'\d+', x).end():] if char.isalpha()])[:4]
+        if isinstance(x, str) and re.match(r'\d+', x) else None
+    )
+    df["super_build_up_area"] = super_work.apply(leading_number)
+    df['super_built_up_area_unit'] = super_work.str.extract(r'/([^/]+)$')[0]
+
     # Final feature selection with combine_first
-    df['f_area'] = df["carpet_area"].combine_first(df["super_build_up_area"])
-    df['f_costpersqft'] = df["costpersqft"].combine_first(df["super_build_up_costpersqft"])
-    df['f_area_unit'] = df["super_built_up_area_unit"].combine_first(df["area_unit"])
-    df['f_area'] = df['f_area'].astype('float')
-    df['f_costpersqft'] = df['f_costpersqft'].astype('float')
-    
-    
+    df['f_area'] = df["carpet_area"].combine_first(df["super_build_up_area"]).astype(float)
+
     # Fill missing values from 'area' column
-    df['dupli_f_area'] = np.where(
-        pd.isna(df['f_area']) & pd.notna(df['area']),
-        df['area'].str.extract(r'([\d,\.]+)')[0].str.replace(',', '').astype(float),
-        None
-    )
-    
-    df['dupli_f_area_unit'] = np.where(
-        pd.isna(df['f_area']) & pd.notna(df['area']),
-        df['area'].str.extract(r'([a-zA-Z\-]+)$')[0],
-        None
-    )
-    
-    df['dupli_price'] = df.apply(
-        lambda row: row['price'] * (10**7) if pd.isna(row['f_area']) and pd.notna(row['area'])
-        else None,
-        axis=1
-    )
-    
-    df['dupli_costpersqft'] = np.round(df['dupli_price'].astype('float') / df['dupli_f_area'].astype('float'), 2)
-    
-    # Update final columns if missing
-    def update_values(df, update_cols, using_cols):
-        for update_col, using_col in zip(update_cols, using_cols):
-            df[update_col] = np.where(
-                pd.isna(df['f_area']) & pd.notna(df['area']),
-                df[using_col],
-                df[update_col]
-            )
-        return df
-    
-    # Define columns to update and corresponding columns to use
-    columns_to_update = ['f_costpersqft', 'f_area_unit', 'f_area']
-    using_columns = ['dupli_costpersqft', 'dupli_f_area_unit', 'dupli_f_area']
-    
-    # Update the DataFrame
-    df = update_values(df, columns_to_update, using_columns)
-    
+    raw_area = text_col(df, 'area')
+    use_raw_area = df['f_area'].isna() & raw_area.notna()
+    raw_area_value = raw_area.str.extract(r'([\d,\.]+)')[0].str.replace(',', '').astype(float) # Extract leading number and convert to float
+    df['f_area'] = np.where(use_raw_area, raw_area_value, df['f_area'])
+
+    # Unsupported units (sqm / kanal carpet area, sqms / sqyr super built-up area)
+    bad_units = df['area_unit'].isin(['sqm', 'kanal']) | df['initial_unit'].isin(['sqms', 'sqyr'])
+    df = drop_rows(df, bad_units, "unsupported area unit (sqm/kanal/sqms/sqyr)", dropped_reasons)
+
     # Drop intermediate columns
     cols_to_drop = [
         'many_carpet area', 'leftmany_carpet area', 'leftmany_super built-up area', 'many_super built-up area', 'area',
-        'area_work', 'carpet_area', 'costpersqft', 'area_unit', 'initial_unit',
-        'super_build_area_work', 'super_build_up_area', 'super_build_up_costpersqft', 'super_built_up_area_unit',
-        'dupli_f_area', 'dupli_f_area_unit', 'dupli_price', 'dupli_costpersqft', 'f_area_unit'
+        'carpet_area', 'area_unit', 'initial_unit', 'super_build_up_area', 'super_built_up_area_unit',
     ]
-    df.drop(columns=cols_to_drop, inplace=True)
+    df = df.drop(columns=cols_to_drop)
 
-    df = df.rename(columns={'f_area':'area','f_costpersqft':'costpersqft'})
+    df = df.rename(columns={'f_area':'area'})
 
     df['area'] = df['area'].astype('float64')
 
     #After analyzing, found some errors in the area column; hence, dropped the rows with the below id's
-    df = df[~df['id'].isin([
-        'cardid13695470', 'cardid72545677', 'cardid71119645',
-        'cardid46503375', 'cardid48667071', 'cardid72200975',
-        'cardid70294971', 'cardid70608749', 'cardid72754063',
-        'cardid72078141', 'cardid71460761', 'cardid45089373',
-        'cardid71419541', 'cardid72848693', 'cardid73238137',
-        'cardid70201319','cardid72749881','cardid60135579'
-    ])]
+    df = drop_rows(df, df['id'].isin([
+            'cardid13695470', 'cardid72545677', 'cardid71119645',
+            'cardid46503375', 'cardid48667071', 'cardid72200975',
+            'cardid70294971', 'cardid70608749', 'cardid72754063',
+            'cardid72078141', 'cardid71460761', 'cardid45089373',
+            'cardid71419541', 'cardid72848693', 'cardid73238137',
+            'cardid70201319','cardid72749881','cardid60135579'
+        ]), "known area error id", dropped_reasons)
 
     #--------------------------------------------------------------------------------------------------------------------------------------------------------------
     
     #total_floor and flat_on_floor
     #combine_first Update null elements with value in the same location in other.
-    df['floor_work_1'] = df['many_floor'].combine_first(df['leftmany_floor'])
+    floor_work = df['many_floor'].combine_first(df['leftmany_floor']).astype(str)
 
-    df['floor_work_1'] = df['floor_work_1'].astype('str') 
+    flat_on_floor = floor_work.apply(lambda x: str(x).split('(')[0].strip() if '(' in str(x) else None) # Extract the part before '('
+    total_floor = floor_work.apply(lambda x: str(x).split('(')[1].strip() if '(' in str(x) else None).astype(object) # Extract the part after '(' and convert to object type
 
-    df['flat_on_floor'] = df['floor_work_1'].apply(
-        lambda x: x.split('(')[0].strip() if '(' in str(x) else None
-    )
+    total_floor = total_floor.str.extract(r'(\d+)')[0].astype(float) # Extract leading number and convert to float
+    # flat_on_floor first, then total_floor (keeps the original column order)
+    flat_on_floor = flat_on_floor.replace({'lower basement': -1, 'upper basement': -2, 'ground': 0})
+    df['flat_on_floor'] = pd.to_numeric(flat_on_floor, errors="coerce").astype('float64') # Convert to float64
 
-    df['total_floor'] = df['floor_work_1'].apply(
-        lambda x: x.split('(')[1].strip() if '(' in str(x) else None
-    )
-
-    df['total_floor'] = df['total_floor'].str.extract(r'(\d+)').astype(float)
-    
-    df['flat_on_floor'] = df['flat_on_floor'].replace({'lower basement': -1, 'upper basement': -2,'ground':0})
-
-    df['total_floor'] = np.where(
-        pd.isna(df['total_floor']) & pd.notna(df['md_floors allowed for construction']),
+    df['total_floor'] = np.where( # Fill total_floor with md_floors allowed for construction if total_floor is NaN and md_floors allowed for construction is not NaN
+        pd.isna(total_floor) & pd.notna(df['md_floors allowed for construction']),
         df['md_floors allowed for construction'],
-        df['total_floor']
+        total_floor
     )
-
-    df['flat_on_floor'] = df['flat_on_floor'].astype('float64')
 
     #--------------------------------------------------------------------------------------------------------------------------------------------------------------
     
     #lift
-    check_more_than_one_value_in_column(df, ['many_lifts', 'md_lift', 'leftmany_lifts', 'many_lift','leftmany_lift'], 'multi_lift_filled','lift') 
+    check_more_than_one_value_in_column(df, ['many_lifts', 'md_lift', 'leftmany_lifts', 'many_lift','leftmany_lift'], 'multi_lift_filled','lift') # Check for multiple values in lift columns
 
     #--------------------------------------------------------------------------------------------------------------------------------------------------------------
     
@@ -360,8 +370,9 @@ def basic_cleaning(data : pd.DataFrame):
     #--------------------------------------------------------------------------------------------------------------------------------------------------------------
     
     #longitude and lattitude
-    df['lattitude'] = df['geo'].str.split(',').str[1].str.split(':').str[1].str.strip(" '\"").astype('float')
-    df['longitude'] = df['geo'].str.split(',').str[2].str.split(':').str[1].str.strip(" '\"}").astype('float')
+    geo = text_col(df, 'geo')
+    df['lattitude'] = pd.to_numeric(geo.str.split(',').str[1].str.split(':').str[1].str.strip(" '\""), errors="coerce")
+    df['longitude'] = pd.to_numeric(geo.str.split(',').str[2].str.split(':').str[1].str.strip(" '\"}"), errors="coerce")
     
     #--------------------------------------------------------------------------------------------------------------------------------------------------------------
     
@@ -389,107 +400,28 @@ def basic_cleaning(data : pd.DataFrame):
         return np.nan
 
     # Apply the conversion to the column
-    df['project_in_acres'] = df['aboutpjt_project size'].apply(lambda x: convert_to_acres(x))
+    df['project_in_acres'] = pd.to_numeric(df['aboutpjt_project size'].apply(convert_to_acres), errors="coerce")
 
-    # drop more than 1000 acres values  
-    df = df[(df["project_in_acres"] <= 1000) | (df["project_in_acres"].isna())].copy() 
-    
-    # drop less than 0.005 acres values
-    df = df[(df["project_in_acres"] > 0.005) | (df["project_in_acres"].isna())].copy()
+    # project size must be between 0.005 and 1000 acres
+    bad_acres = (df["project_in_acres"] > 1000) | (df["project_in_acres"] <= 0.005)
+    df = drop_rows(df, bad_acres, "project size outside 0.005-1000 acres", dropped_reasons).copy()
 
     #--------------------------------------------------------------------------------------------------------------------------------------------------------------
 
     #water_availability_hours
-    df['water_availability_hours'] = df['water_availability_hours'].str.split(' ').str[0]
-    df['water_availability_hours'] = pd.to_numeric(df['water_availability_hours'], errors='coerce')
+    df['water_availability_hours'] = pd.to_numeric(text_col(df, 'water_availability_hours').str.split(' ').str[0], errors='coerce') # Extract leading number and convert to float
     
     #--------------------------------------------------------------------------------------------------------------------------------------------------------------
     
-    #environment_rating
-    df['environment_rating'] = df['environment_rating'].str.split('/').str[0]
-    df['environment_rating'] = pd.to_numeric(df['environment_rating'], errors='coerce')
-
-    #--------------------------------------------------------------------------------------------------------------------------------------------------------------
-    
-    #commuting_rating
-    df['commuting_rating'] = df['commuting_rating'].str.split('/').str[0]
-    df['commuting_rating'] = pd.to_numeric(df['commuting_rating'], errors='coerce')
-
-    #--------------------------------------------------------------------------------------------------------------------------------------------------------------
-
-    #places_of_interest_rating
-    df['places_of_interest_rating'] = df['places_of_interest_rating'].str.split('/').str[0]
-    df['places_of_interest_rating'] = pd.to_numeric(df['places_of_interest_rating'], errors='coerce')
-
-    #--------------------------------------------------------------------------------------------------------------------------------------------------------------
-
-    #electricity_availability_hours
-    mapping = {
-        "no/rare powercut": 0,         
-        "less than 2 hour powercut": 2,
-        "over 6 hours powercut": 6     
-    }
-    
-    df['powercut_hours'] = df['electricity_availability_hours'].map(mapping)
-
-    df.drop(columns='electricity_availability_hours', inplace=True)
-
-    #--------------------------------------------------------------------------------------------------------------------------------------------------------------
-
-    #authority_approval
-    threshold = 20  # keep only categories with at least 20 samples
-    value_counts = df['authority_approval'].value_counts()
-    rare_categories = value_counts[value_counts < threshold].index
-    
-    df['authority_approval_clean'] = df['authority_approval'].replace(rare_categories, "Other")
-    df.drop(columns='authority_approval', inplace=True)
-
-
-
-    #--------------------------------------------------------------------------------------------------------------------------------------------------------------
-
-    #rera_id
-    import pandas as pd
-    import re
-    # List of manually valid IDs
-    manual_valid_ids = ["rera p51800049875", 'p51700034608, p51700046541','p52000053608.','p51700007024.','p52000045234.','p51800047539.','p51900006367, p51900003268','p52000006391,p52000017271','p51700018070.'
-                       ,'p51700032262 ,p51700032205','p51700053017.','p51800052417 and p51800048862','p51700008172.']
-    
-    # Function to classify IDs
-    def classify_rera(x):
-        if pd.isna(x):
-            return x
-        x_lower = str(x).lower()
-        
-        if x_lower in [v for v in manual_valid_ids]:  # check manual valid IDs
-            return "valid"
-        if re.fullmatch(r"p\d{11}", x_lower):
-            return "valid"
-        if re.fullmatch(r"p\d{10}", x_lower):
-            return "valid"    
-        if re.fullmatch(r"a\d{11}", x_lower):
-            return "valid"
-        if re.fullmatch(r"\d{11}", x_lower):
-            return "valid"
-        if re.fullmatch(r"p\d{12}", x_lower):
-            return "invalid"
-    
-        
-        return np.nan
-    
-    # Apply classification
-    df["rera_id_grouped"] = df["rera_id"].apply(classify_rera)
-    
-    # Value counts
-    #print(df["rera_id_grouped"].value_counts(dropna=False))
-    
-    df.drop(columns='rera_id', inplace=True)
+    #environment_rating, commuting_rating, places_of_interest_rating  ("4.2/5" -> 4.2)
+    for col in ['environment_rating', 'commuting_rating', 'places_of_interest_rating']:
+        df[col] = pd.to_numeric(text_col(df, col).str.split('/').str[0], errors='coerce')
 
     #--------------------------------------------------------------------------------------------------------------------------------------------------------------
 
     #project_launch_date
     # Convert to datetime
-    df['project_launch_date'] = pd.to_datetime(df['project_launch_date'], format='%b-%y')
+    df['project_launch_date'] = pd.to_datetime(df['project_launch_date'], format='%b-%y', errors="coerce")
     
     # Extraction date
     extract_date = pd.to_datetime('2024-12-01')
@@ -498,7 +430,7 @@ def basic_cleaning(data : pd.DataFrame):
     df['project_age_months'] = (extract_date.year - df['project_launch_date'].dt.year) * 12 + \
                                (extract_date.month - df['project_launch_date'].dt.month)
 
-    df.drop(columns='project_launch_date', inplace=True)
+    df = df.drop(columns='project_launch_date')
     
     #--------------------------------------------------------------------------------------------------------------------------------------------------------------
     #categorical column
@@ -511,7 +443,7 @@ def basic_cleaning(data : pd.DataFrame):
         new_col_name='builder'
     )
 
-    def standardize_property_name(name):
+    def standardize_property_name(name): # Standardize property names to a single consistent name
         """
         Standardize property names to a single consistent name.
         """
@@ -622,22 +554,29 @@ def basic_cleaning(data : pd.DataFrame):
     #city
     df = df.rename(columns={'address':'wholeaddress'})
 
-    df['addressregion'] = df['wholeaddress'].apply(
-        lambda x: ast.literal_eval(x).get('addressregion') if isinstance(x, str) else x.get('addressregion')
-    )
+    def parse_address(x): # Parse address column into a dictionary
+        """
+        'address' is a dict, or the text of a dict in the CSV. Keys and string values
+        are lowercased (the CSV text was already lowercased above; an API dict is not).
+        """
+        if isinstance(x, str):
+            x = ast.literal_eval(x)
+        if not isinstance(x, dict):
+            return {}
+        return {str(k).lower(): (v.lower() if isinstance(v, str) else v) for k, v in x.items()}
 
-    
+    # Convert string representation of dictionaries to actual dictionaries
+    df["wholeaddress"] = df["wholeaddress"].apply(parse_address)
+
+    # Extract 'addressregion' into a new column
+    df['city'] = df['wholeaddress'].apply(lambda x: x.get('addressregion'))
+
     #rename
     df = df.rename(columns={'md_address':'address'})
 
-    df = df.rename(columns = {'addressregion':'city'})
-
     #--------------------------------------------------------------------------------------------------------------------------------------------------------------
-    
+
     #location
-    # Convert string representation of dictionaries to actual dictionaries
-    df["wholeaddress"] = df["wholeaddress"].apply(ast.literal_eval)
-    
     # Extract 'addresslocality' into a new column
     df["location"] = df["wholeaddress"].apply(lambda x: x.get("addresslocality", ""))
     
@@ -917,7 +856,8 @@ def basic_cleaning(data : pd.DataFrame):
     #combine_first Update null elements with value in the same location in other.
     df['property_type'] = df["many_transaction type"].combine_first(df["leftmany_transaction type"])
 
-    df = df[~df['property_type'].isin(['other', 'rent'])]
+    # rent / other listings are not used
+    df = drop_rows(df, df['property_type'].isin(['other', 'rent']), "property_type is rent/other", dropped_reasons)
 
     #--------------------------------------------------------------------------------------------------------------------------------------------------------------
     
@@ -933,40 +873,17 @@ def basic_cleaning(data : pd.DataFrame):
     #--------------------------------------------------------------------------------------------------------------------------------------------------------------
     
     #construction
-    #combine_first Update null elements with value in the same location in other.
-    df['construction_1'] = df['many_age of construction'].combine_first(df['leftmany_age of construction'])
-
     df = df.rename(columns={'md_age of construction': 'construction'})
 
-    df['construction'] = df.apply(
-        lambda row: 'under construction' if row['status'] == 'under construction' else row['construction'], axis=1
-    )
-
-    df['status'] = df.apply(
-        lambda row: 'under construction' if row['construction'] == 'under construction' else row['status'], axis=1
-    )
+    df['construction'] = df['construction'].astype(object).where(df['status'] != 'under construction', 'under construction')
+    df['status'] = df['status'].astype(object).where(df['construction'] != 'under construction', 'under construction')
 
     #--------------------------------------------------------------------------------------------------------------------------------------------------------------
     
     #extra rooms 
-    #combine_first Update null elements with value in the same location in other.
-    df['balcony1'] = df['leftmany_additional rooms'].combine_first(df['many_additional rooms'])
-    
-    df['extra_room'] = df['balcony1'].str.split(' ').str[1].str.strip()
-    
-    result = df['extra_room'].apply(
-        lambda x: any(str(x) in str(room) for room in df['md_additional rooms']) if pd.notnull(x) else False
-    )
-    
-    #sort value alphabetically 
-    df['extra_rooms'] = df['md_additional rooms'].apply(
-        lambda x: ', '.join(sorted(x.split(', '))) if pd.notna(x) else None
-    )
-    
     #remove none of these eg:from these 'none of these, store' and keep only store 
     #but if we have only 'none of these' then we keep that as it is 
     #also remove room word from all values 
-    
     df['extra_rooms'] = df['md_additional rooms'].apply(
         lambda x: x if pd.isna(x) or str(x).strip() == 'none of these' else ', '.join(
             [item.replace(' room', '') for item in str(x).split(', ') if item != 'none of these']
@@ -988,39 +905,25 @@ def basic_cleaning(data : pd.DataFrame):
     #--------------------------------------------------------------------------------------------------------------------------------------------------------------
     
     #seller
-    df['seller'] = df['potentialaction'].str.split(',').str[1].str.split(':').str[2].str.strip(" '\"")
-
-    #--------------------------------------------------------------------------------------------------------------------------------------------------------------
-    
-    #price_category
-    # Define price bins and labels
-    price_bins = [0, 0.99, 1.99, 2.99, 3.99, 4.99, 5.99, 6.99, 7.99, 8.99, 9.99, 14.99, 20.00, float('inf')]
-    price_labels = [
-        "0.00 - 0.99", "1.00 - 1.99", "2.00 - 2.99", "3.00 - 3.99", "4.00 - 4.99", 
-        "5.00 - 5.99", "6.00 - 6.99", "7.00 - 7.99", "8.00 - 8.99", "9.00 - 9.99", 
-        "10.00 - 14.99", "15.00 - 20.00", "20.00 and above"
-    ]
-    
-    # Use pd.cut to categorize the prices
-    df['price_category'] = pd.cut(df['price'], bins=price_bins, labels=price_labels, right=True)
+    df['seller'] = text_col(df, 'potentialaction').str.split(',').str[1].str.split(':').str[2].str.strip(" '\"")
 
     #--------------------------------------------------------------------------------------------------------------------------------------------------------------
     
     #overlooking
     df['overlooking'] = df['md_overlooking'].apply(
-        lambda x: ', '.join(sorted(map(str.strip, x.split(',')))) if pd.notna(x) else np.nan
-    )
+        lambda x: ', '.join(sorted(map(str.strip, x.split(',')))) if isinstance(x, str) else np.nan
+    ).astype(object)
     
-    # Remove the phrase 'not available' from the 'overlooking' column
+    # Remove the phrase 'not available' from the 'overlooking' column (missing stays NaN)
     df['overlooking'] = df['overlooking'].str.replace(',? *not available', '', regex=True)
 
     #--------------------------------------------------------------------------------------------------------------------------------------------------------------
     
-    #room_type
-    df['room_type'] = df['name'].apply(lambda x: 'flat' if 'flat' in x else ('apartment' if 'apartment' in x else 'other'))
-
-    #drop apartment rows
-    df = df[df['room_type'] != 'apartment']
+    #room_type (apartment listings are not used)
+    room_type = df['name'].apply(
+        lambda x: 'flat' if 'flat' in str(x) else ('apartment' if 'apartment' in str(x) else 'other')
+    )
+    df = drop_rows(df, room_type == 'apartment', "room_type is apartment", dropped_reasons)
 
     #--------------------------------------------------------------------------------------------------------------------------------------------------------------
     
@@ -1056,6 +959,11 @@ def basic_cleaning(data : pd.DataFrame):
         return df
     
     
+    # numeric inputs of the engineered features (API values can arrive as None)
+    for c in ["bed", "bath", "balcony", "parking", "lift", "area", "available_units",
+              "project_in_acres", "flat_on_floor", "total_floor"]: 
+        df[c] = pd.to_numeric(df[c].replace({None: np.nan}), errors="coerce") if c in df.columns else np.nan # if column is missing, create it with NaN values
+
     # --- Apply before train-test split ---
     df = add_engineered_features(df)
 
@@ -1085,14 +993,13 @@ def basic_cleaning(data : pd.DataFrame):
     # --- Function to add distance column BEFORE split ---
     def add_distance_to_center(df, city_col='city', lat_col='lattitude', lon_col='longitude'):
         df = df.copy()
-        df['distance_to_center_km'] = df.apply(
-            lambda row: haversine(
-                row[lat_col],
-                row[lon_col],
-                city_centers[row[city_col]][0],
-                city_centers[row[city_col]][1]
-            ), axis=1
-        )
+        def row_distance(row):
+            center = city_centers.get(row[city_col])
+            if center is None:  # unknown / missing city -> NaN (imputed later)
+                return np.nan
+            return haversine(row[lat_col], row[lon_col], center[0], center[1])
+
+        df['distance_to_center_km'] = df.apply(row_distance, axis=1)
         return df
     
     df = add_distance_to_center(df)
@@ -1103,6 +1010,9 @@ def basic_cleaning(data : pd.DataFrame):
 
     # Reusable function
     def combine_columns(df, cols, new_col):
+        for c in cols:
+            if c not in df.columns:
+                df[c] = np.nan
         df[new_col] = df[cols].apply(lambda row: ', '.join(filter(pd.notna, row)), axis=1)
     
     # Education
@@ -1389,10 +1299,10 @@ def basic_cleaning(data : pd.DataFrame):
         lambda x: len(str(x).split(',')) if isinstance(x, str) else 0
     )
 
-    df.drop(columns="amenities", inplace=True)
+    df = df.drop(columns="amenities")
 
     # Step 3: Drop original 'am_' columns
-    df.drop(columns=am_cols, inplace=True)
+    df = df.drop(columns=am_cols)
 
     #--------------------------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -1425,7 +1335,8 @@ def basic_cleaning(data : pd.DataFrame):
     ]
     
     # Drop rows with matching IDs
-    df = df[~df['id'].isin(ids_to_remove)].reset_index(drop=True)
+    df = drop_rows(df, df['id'].isin(ids_to_remove), "manually removed id", dropped_reasons)
+    df = df.reset_index(drop=True)
     
     #after observation 
     ids_to_update = ['cardid73059851', 'cardid72926775', 'cardid58806131']
@@ -1569,7 +1480,7 @@ def basic_cleaning(data : pd.DataFrame):
     #--------------------------------------------------------------------------------------------------------------------------------------------------------------
     
     #drop columns
-    df.drop(['numberofrooms','bb_beds','leftbb_beds','bb_bed','leftbb_bed','multi_bed_filled','bb_baths','leftbb_baths','bb_bath','leftbb_bath','multi_bath_filled',
+    df = df.drop(['numberofrooms','bb_beds','leftbb_beds','bb_bed','leftbb_bed','multi_bed_filled','bb_baths','leftbb_baths','bb_bath','leftbb_bath','multi_bath_filled',
              'bb_covered-parking','leftbb_covered-parking','many_car parking','leftmany_car parking','md_price breakup','property_loc','many_transaction type',
              'leftmany_transaction type','many_type of ownership','leftmany_type of ownership','many_status', 'leftmany_status','many_lifts','md_lift','leftmany_lifts',
              'many_lift','leftmany_lift','multi_lift_filled','aboutpjt_total floors','floor_work_1','many_floor','leftmany_floor','md_floors allowed for construction',
@@ -1582,9 +1493,9 @@ def basic_cleaning(data : pd.DataFrame):
              'tourist spot_1','tourist spot_2','tourist spot_3','tourist spot_4','education', 'transport', 'shopping_centre', 'commercial_hub', 'hospital', 'tourist',
              'url','image','image_urls','name','wholeaddress','address','powercut_hours','id','price_category','costpersqft','emi', 'authority_approval_clean','rera_id_grouped',
              'nearby_landmarks'
-            ],axis=1,inplace=True) # 'locality_rank', 'locality_url_rating'
-    print(df.shape)
-    
+            ],axis=1,errors="ignore") # 'locality_rank', 'locality_url_rating'
+    logger.info(f"basic_cleaning done | shape: {df.shape}")
+    df.attrs["dropped_reasons"] = dropped_reasons
     return df
 
 def property_missingness_identification(data: pd.DataFrame) -> pd.DataFrame:
@@ -1592,22 +1503,27 @@ def property_missingness_identification(data: pd.DataFrame) -> pd.DataFrame:
     df = data.copy()
     #drop more than 70% missing value columns 
     cols_to_drop = ['tourist_mean_km', 'tourist_min_km', 'hospital_mean_km', 'hospital_min_km']
-    df = df.drop(columns=cols_to_drop)
-
-    print(df.columns)
-    print(df.shape)
+    df = df.drop(columns=cols_to_drop, errors="ignore")
     return df
 
 
+def perform_property_data_cleaning(data: pd.DataFrame, training: bool = False) -> pd.DataFrame:
+    """
+    Clean raw MagicBricks data into model features.
 
-def perform_property_data_cleaning(data: pd.DataFrame, saved_data_path: Path) -> None:
-    logger.info("Starting full property data cleaning pipeline")
-    cleaned_data = (
-        data
-        .pipe(basic_cleaning)
-        .pipe(property_missingness_identification)
-    )
-    cleaned_data.to_csv(saved_data_path, index=False)
+    training=True  -> DVC pipeline: price is parsed and kept (target).
+    training=False -> API (app.py): no price column.
+    Invalid rows are dropped in both modes. In prediction mode, if every input
+    row is dropped, InvalidPropertyError is raised with the reason(s).
+    """
+    logger.info(f"Starting full property data cleaning pipeline | training={training}")
+    basic = basic_cleaning(data, training=training)
+    dropped_reasons = basic.attrs.get("dropped_reasons", [])
+    cleaned_data = property_missingness_identification(basic)
+    if not training and cleaned_data.empty:
+        reasons = ", ".join(dropped_reasons) or "invalid input"
+        raise InvalidPropertyError(f"Property not supported by the model: {reasons}")
+    return cleaned_data
 
 
 if __name__ == "__main__":
@@ -1618,11 +1534,8 @@ if __name__ == "__main__":
     cleaned_data_save_dir = root_path / "data" / "cleaned"
     cleaned_data_save_dir.mkdir(parents=True, exist_ok=True)
 
-    # cleaned data file name
-    cleaned_data_filename = "property_cleaned.csv"
-
     # data save path
-    cleaned_data_save_path = cleaned_data_save_dir / cleaned_data_filename
+    cleaned_data_save_path = cleaned_data_save_dir / "property_cleaned.csv"
 
     # data load path
     data_load_path = (
@@ -1631,11 +1544,8 @@ if __name__ == "__main__":
 
     # load the data
     df = load_data(data_load_path)
-    logger.info("Data read successfully")
 
-    # clean the data and save
-    perform_property_data_cleaning(
-        data=df,
-        saved_data_path=cleaned_data_save_path
-    )
-    logger.info("Data cleaned and saved")
+    # clean the data (training mode) and save
+    cleaned_df = perform_property_data_cleaning(df, training=True)
+    cleaned_df.to_csv(cleaned_data_save_path, index=False)
+    logger.info(f"Data cleaned and saved to {cleaned_data_save_path} | shape: {cleaned_df.shape}")

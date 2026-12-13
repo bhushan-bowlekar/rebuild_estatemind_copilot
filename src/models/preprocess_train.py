@@ -38,34 +38,26 @@ import joblib
 import numpy as np
 import optuna
 import pandas as pd
-import yaml
 from tqdm.auto import tqdm
 
 from category_encoders.target_encoder import TargetEncoder
 from lightgbm import LGBMRegressor, early_stopping
 from sklearn import set_config
 from sklearn.base import clone
-from sklearn.compose import make_column_transformer
 from sklearn.ensemble import ExtraTreesRegressor, RandomForestRegressor
-from sklearn.impute import KNNImputer, SimpleImputer
-from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
+from sklearn.metrics import mean_absolute_error
 from sklearn.model_selection import KFold
-from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import (
-    MinMaxScaler,
-    OneHotEncoder,
-    OrdinalEncoder,
-    StandardScaler,
-)
 from xgboost import XGBRegressor
 
-from src.models.custom_transformers import (
-    CategoryCleaner,
-    ConstructionOrdinalEncoder,
-    FrequencyThresholdCategoriesTransformer,
-    ImputeAndScaleAmenity,
-    MissingIndicatorAdder,
-    MultiLabelBinarizerTransformer,
+# Shared column groups, preprocessor, TE cleaner, estimator builder and metrics
+from src.models.model_config import (
+    TE_COLS,
+    TE_SMOOTHING,
+    build_final_estimator,
+    build_preprocessor,
+    build_te_cleaner,
+    calc_metrics,
+    read_params,
 )
 
 set_config(transform_output="pandas")
@@ -87,34 +79,9 @@ if not logger.handlers:
 
 
 # ============================================================
-# FUNCTIONS
-# ============================================================
-def mean_absolute_percentage_error(y_true, y_pred):
-    y_true, y_pred = np.array(y_true), np.array(y_pred)
-    denom = np.where(y_true == 0, 1e-8, y_true)
-    return np.mean(np.abs((y_true - y_pred) / denom)) * 100
-
-
-def calc_metrics(y_true, y_pred):
-    mae = mean_absolute_error(y_true, y_pred)
-    mse = mean_squared_error(y_true, y_pred)
-    rmse = float(np.sqrt(mse))
-    r2 = r2_score(y_true, y_pred)
-    mape = mean_absolute_percentage_error(y_true, y_pred)
-    return mae, mse, rmse, r2, mape
-
-
-def read_params(file_path: Path) -> dict:
-    with open(file_path, "r") as f:
-        params_file = yaml.safe_load(f)
-    return params_file
-
-
-# ============================================================
 # CONFIG FROM params.yaml
 # ============================================================
-params_file_path = Path(__file__).resolve().parent.parent.parent / "params.yaml"
-train_params = read_params(params_file_path)["Train"]
+train_params = read_params()["Train"]
 
 TARGET = train_params["target_col"]
 N_TRIALS = int(train_params["n_trials"])
@@ -127,122 +94,11 @@ KNN_NEIGH = int(train_params["knn_neighbors"])
 CACHE_DIR = "cache"
 
 # ============================================================
-# COLUMN GROUPS
+# PREPROCESSING (defined once in src/models/model_config.py)
 # ============================================================
-impute_topk_target_encoding_cols = ['builder', 'project_name', 'location']
-freq_thresholds = {"project_name": 50, "builder": 20, "location": 20}
-
-features_to_fill_knn = [
-    'project_in_acres','area','education_mean_km','education_min_km',
-    'transport_mean_km','transport_min_km','shopping_centre_mean_km','shopping_centre_min_km',
-    'overall_min_mean_km','overall_avg_mean_km','overall_min_min_km','overall_avg_min_km',
-    'available_units','towers','flat_on_floor','total_floor','bath','parking',
-    'commercial_hub_mean_km','commercial_hub_min_km','balcony','bath_bed_ratio','bed_area_ratio',
-    'bed_bath_ratio','bed_balcony_ratio','project_density','compactness_ratio','floor_ratio','remaining_floors',
-    'area_per_bedroom','area_per_bathroom','area_per_balcony','area_per_parking','balcony_to_bed_ratio',
-    'parking_to_bed_ratio','lift_to_total_floor_ratio',"water_availability_hours","locality_rank",
-    "locality_rating","locality_review_count","environment_rating","commuting_rating",
-    "places_of_interest_rating","project_age_months"
-]
-features_to_fill_iterative = ['lattitude','longitude']
-features_to_fill_median = ['lift']
-
-impute_mf_and_OHE = ['property_type']
-impute_mf_and_ordinal_encode = ['status','furnish']
-ordinal_categories = [['under construction','ongoing','ready to move'],
-                      ['unfurnished','semi-furnished','furnished']]
-
-impute_missing_and_OHE = ['ownership','facing']
-impute_missing_and_multilable = ['overlooking','extra_rooms','flooring']
-
-assignweight_missingindicator_KNNimputation_minmaxscale = ['assigned_amenities_score']
-
-missingindicator_ordinal_encode = ['construction']
-construction_categories = [[
-    'missing','under construction','new construction','less than 5 years',
-    '5 to 10 years','10 to 15 years','15 to 20 years','above 20 years'
-]]
-
-onehotencode = ['city','seller']
-
-min_max_scaling = [
-    'education_within_2km','transport_within_2km','shopping_centre_within_2km',
-    'commercial_hub_within_2km','hospital_within_2km','tourist_within_2km','total_within_2km'
-]
-knn_impute_scaling = ['distance_to_center_km']
-
-
-# ============================================================
-# PIPELINES
-# ============================================================
-builder_location_project_name_pipeline = Pipeline([
-    ("cat_clean", CategoryCleaner(cols=["builder", "project_name", "location"])),
-    ("imputer", SimpleImputer(strategy="constant", fill_value="missing")),
-    ("clip", FrequencyThresholdCategoriesTransformer(thresholds=freq_thresholds)),
-])
-
-
-property_type_pipeline = Pipeline([
-    ('impute', SimpleImputer(strategy="most_frequent")),
-    ('OHE', OneHotEncoder(handle_unknown='ignore', sparse_output=False))
-])
-
-status_furnish_pipeline = Pipeline([
-    ('impute', SimpleImputer(strategy="most_frequent")),
-    ('ordinal_encode', OrdinalEncoder(
-        categories=ordinal_categories,
-        handle_unknown='use_encoded_value',
-        unknown_value=-1
-    ))
-])
-
-ownership_facing_pipeline = Pipeline([
-    ('impute', SimpleImputer(strategy="constant", fill_value="missing")),
-    ('OHE', OneHotEncoder(handle_unknown='ignore', sparse_output=False))
-])
-
-overlooking_extra_rooms_flooring_pipeline = Pipeline(steps=[
-    ("impute", SimpleImputer(strategy="constant", fill_value="missing")),
-    ("multilable", MultiLabelBinarizerTransformer())   
-])
-
-
-assigned_amenities_pipeline = Pipeline([
-    ('add_missing_indicator', MissingIndicatorAdder(column='assigned_amenities_score')),
-    ('impute_and_scale', ImputeAndScaleAmenity(column='assigned_amenities_score', n_neighbors=KNN_NEIGH))
-])
-
-construction_pipeline = Pipeline([
-    ('add_missing_indicator', MissingIndicatorAdder(column='construction')),
-    ('ordinal_encode', ConstructionOrdinalEncoder(column='construction', categories=construction_categories))
-])
-
-city_seller_pipeline = OneHotEncoder(handle_unknown='ignore', sparse_output=False)
-
-distance_to_center_km_pipeline = Pipeline([
-    ('impute', KNNImputer(n_neighbors=KNN_NEIGH)),
-    ('scaler', MinMaxScaler())
-])
-
-within2km_pipeline = Pipeline([("scaler", StandardScaler())])
-
-preprocessor = make_column_transformer(
-    (KNNImputer(n_neighbors=KNN_NEIGH), features_to_fill_knn),
-    (SimpleImputer(strategy="median"), features_to_fill_iterative),
-    (SimpleImputer(strategy="median"), features_to_fill_median),
-    (property_type_pipeline, impute_mf_and_OHE),
-    (status_furnish_pipeline, impute_mf_and_ordinal_encode),
-    (ownership_facing_pipeline, impute_missing_and_OHE),
-    (overlooking_extra_rooms_flooring_pipeline, impute_missing_and_multilable),
-    (assigned_amenities_pipeline, assignweight_missingindicator_KNNimputation_minmaxscale),
-    (construction_pipeline, missingindicator_ordinal_encode),
-    (city_seller_pipeline, onehotencode),
-    (distance_to_center_km_pipeline, knn_impute_scaling),
-    (within2km_pipeline, min_max_scaling),
-    remainder=SimpleImputer(strategy="median"),
-    verbose_feature_names_out=False,
-    n_jobs=1
-)
+impute_topk_target_encoding_cols = TE_COLS
+builder_location_project_name_pipeline = build_te_cleaner()
+preprocessor = build_preprocessor(KNN_NEIGH)
 
 
 # ============================================================
@@ -255,7 +111,7 @@ def add_fold_target_encoding(
     te_cols: list,
     cleaner_pipeline,
     X_test_raw: pd.DataFrame = None,
-    smoothing: float = 0.5
+    smoothing: float = TE_SMOOTHING
 ):
     cleaner = clone(cleaner_pipeline)
 
@@ -344,18 +200,6 @@ def build_model_from_trial(trial, model_name):
     else:
         raise ValueError(f"Unsupported model_name: {model_name}")
 
-
-def build_final_estimator(best_model_name, best_params):
-    if best_model_name == "LGBM":
-        return LGBMRegressor(**best_params, random_state=RANDOM_STATE, n_jobs=1, verbosity=-1)
-    elif best_model_name == "RF":
-        return RandomForestRegressor(**best_params, random_state=RANDOM_STATE, n_jobs=1)
-    elif best_model_name == "ET":
-        return ExtraTreesRegressor(**best_params, random_state=RANDOM_STATE, n_jobs=1)
-    elif best_model_name == "XGB":
-        return XGBRegressor(**best_params, random_state=RANDOM_STATE, n_jobs=1, verbosity=0, tree_method="hist")
-    else:
-        raise ValueError(f"Unknown model: {best_model_name}")
 
 def fit_model(model, model_name, X_tr, y_tr, X_val, y_val):
     if model_name == "XGB":
@@ -558,7 +402,7 @@ if __name__ == "__main__":
         X_test_pre = preproc.transform(X_test_df_te)
 
 
-        model = build_final_estimator(best_model_name, best_params)
+        model = build_final_estimator(best_model_name, best_params, RANDOM_STATE)
 
         fit_model(model, best_model_name, X_tr_pre, y_tr_fold, X_val_pre, y_val_fold)
 
@@ -582,11 +426,11 @@ if __name__ == "__main__":
     print(f"Best Model      : {best_model_name}") 
     print("\n==== BASELINE CV-ENSEMBLE Train Metrics (OOF) ====")
     print(
-        f"MAE: {train_metrics_baseline[0]:.4f} | "
-        f"MSE: {train_metrics_baseline[1]:.4f} | "
-        f"RMSE: {train_metrics_baseline[2]:.4f} | "
-        f"R²: {train_metrics_baseline[3]:.4f} | "
-        f"MAPE: {train_metrics_baseline[4]:.2f}%"
+        f"MAE: {train_metrics_baseline['MAE']:.4f} | "
+        f"MSE: {train_metrics_baseline['MSE']:.4f} | "
+        f"RMSE: {train_metrics_baseline['RMSE']:.4f} | "
+        f"R²: {train_metrics_baseline['R2']:.4f} | "
+        f"MAPE: {train_metrics_baseline['MAPE']:.2f}%"
     )
 
     if y_test is not None:
@@ -595,11 +439,11 @@ if __name__ == "__main__":
 
         print("\n==== BASELINE CV-ENSEMBLE Test Metrics ====")
         print(
-            f"MAE: {test_metrics_baseline[0]:.4f} | "
-            f"MSE: {test_metrics_baseline[1]:.4f} | "
-            f"RMSE: {test_metrics_baseline[2]:.4f} | "
-            f"R²: {test_metrics_baseline[3]:.4f} | "
-            f"MAPE: {test_metrics_baseline[4]:.2f}%"
+            f"MAE: {test_metrics_baseline['MAE']:.4f} | "
+            f"MSE: {test_metrics_baseline['MSE']:.4f} | "
+            f"RMSE: {test_metrics_baseline['RMSE']:.4f} | "
+            f"R²: {test_metrics_baseline['R2']:.4f} | "
+            f"MAPE: {test_metrics_baseline['MAPE']:.2f}%"
         )
     else:
         print("\nTest labels not found in test.csv, skipping test metrics.")

@@ -37,6 +37,7 @@ stages:
       - data/interim/test.csv
       - src/models/preprocess_train.py
       - src/models/custom_transformers.py
+      - src/models/model_config.py
     outs:
       - cache/artifacts_auto/best_trial_params_auto.pkl       # Best model name and its best hyperparameters from Optuna.
       - cache/artifacts_auto/best_per_family_summary_auto.pkl # Best CV MAE, parameters and trial number for each model family.
@@ -54,7 +55,8 @@ stages:
       - data/interim/train.csv
       - data/interim/test.csv
       - src/models/evaluation.py
-      - src/models/custom_transformers.py 
+      - src/models/custom_transformers.py
+      - src/models/model_config.py
       - cache/artifacts_auto/best_trial_params_auto.pkl
     metrics:
       - cache/evaluation/eval_metrics.json                  # Evaluation metrics for the best model on train and test datasets.

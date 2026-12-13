@@ -4,10 +4,11 @@
 
 # This script registers the final trained model in the MLflow Model Registry using DagsHub.
 #
-# 1. Loads MLflow run information (run_id, model_name and artifact_path) from run_information.json.
-# 2. Retrieves the model artifact URI using the MLflow run ID.
+# 1. Loads MLflow run information (run_id, model_name, artifact_path, model_uri) from run_information.json.
+# 2. Uses the logged model URI saved by evaluation.py (models:/m-<id>). MLflow 3 stores models
+#    there, not in the run's artifacts/<artifact_path> folder.
 # 3. Checks whether the registered model already exists; creates it if it does not.
-# 4. Registers a new model version using the model artifact from the MLflow run.
+# 4. Registers a new model version from that logged model (mlflow.register_model).
 # 5. Assigns the "staging" alias to the newly registered model version.
 # 6. Adds a "deployment_status" tag with the value "pending_review".
 # 7. Saves the registered model details (model name, version, alias, run ID and model source) to registered_model_info.json.
@@ -78,18 +79,22 @@ if __name__ == "__main__":
 
     client = MlflowClient()
 
-    # Get absolute URI for DagsHub compatibility
-    run_obj = client.get_run(run_id)
-    model_source = f"{run_obj.info.artifact_uri}/{artifact_path}"
+    # MLflow 3: the model lives at models:/m-<id> (saved by evaluation.py).
+    # Older run_information.json files have no model_uri -> take the logged model id
+    # from the run's outputs (DagsHub does not resolve runs:/<run_id>/<artifact_path>).
+    model_uri = run_info.get("model_uri")
+    if not model_uri:
+        model_outputs = client.get_run(run_id).outputs.model_outputs
+        if not model_outputs:
+            raise RuntimeError(f"No logged model found for run {run_id}")
+        latest = max(model_outputs, key=lambda m: m.step)
+        model_uri = f"models:/{latest.model_id}"
 
     ensure_registered_model_exists(client, model_name)
 
-    logger.info(f"Registering version for {model_name}...")
-    mv = client.create_model_version(
-        name=model_name,
-        source=model_source,
-        run_id=run_id
-    )
+    logger.info(f"Registering version for {model_name} from {model_uri}...")
+    mv = mlflow.register_model(model_uri=model_uri, name=model_name)
+    model_source = mv.source
     
     # 1. Set alias
     client.set_registered_model_alias(

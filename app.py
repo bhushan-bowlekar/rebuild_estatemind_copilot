@@ -23,7 +23,8 @@ from pydantic import BaseModel, Field, ConfigDict
 from mlflow import MlflowClient
 import traceback
 
-from scripts.data_clean_utils import perform_property_data_cleaning
+from src.data.data_cleaning import InvalidPropertyError, perform_property_data_cleaning
+from src.models.model_config import TE_COLS, apply_te as apply_saved_te
 
 from sklearn import set_config
 set_config(transform_output="pandas")
@@ -74,7 +75,7 @@ TE_PATH = ARTIFACTS_DIR / "te_full.pkl"
 PREPROCESSOR_PATH = ARTIFACTS_DIR / "preprocessor.joblib"
 LOCAL_MODEL_PATH = ARTIFACTS_DIR / "final_model.joblib"   # local backup
 
-TE_COLS = ["builder", "project_name", "location"]
+# TE_COLS comes from src/models/model_config.py
 
 
 
@@ -135,22 +136,9 @@ def print_df_debug(df: pd.DataFrame, title: str, max_rows: int = 1, max_cols: in
 def apply_te(X: pd.DataFrame) -> pd.DataFrame:
     """
     Apply target encoding using cleaner_full_for_te.pkl + te_full.pkl
+    (same function evaluation.py uses, from src/models/model_config.py)
     """
-    X = X.copy()
-
-    # Ensure TE_COLS exist (if not, create them as NaN)
-    for col in TE_COLS:
-        if col not in X.columns:
-            X[col] = np.nan
-
-    X_clean = cleaner_full.transform(X[TE_COLS].copy())
-    X_te_df = te_full.transform(X_clean)
-
-    for col in TE_COLS:
-        X[f"{col}_te"] = X_te_df[col].values
-
-    X.drop(columns=TE_COLS, inplace=True, errors="ignore")
-    return X
+    return apply_saved_te(X, cleaner_full, te_full, TE_COLS)
 
 
 # =====================================================
@@ -159,7 +147,7 @@ def apply_te(X: pd.DataFrame) -> pd.DataFrame:
 run_info = load_json(RUN_INFO_PATH)
 model_name = run_info["model_name"]
 
-MODEL_ALIAS = "production"
+MODEL_ALIAS = "staging"
 registry_uri = f"models:/{model_name}@{MODEL_ALIAS}"
 
 
@@ -615,6 +603,9 @@ def predict(data: Data):
         # ---------------------------------------------------------
         # 2) CLEAN RAW -> MODEL FEATURES
         # ---------------------------------------------------------
+        # invalid properties (rent/other, apartment, unsupported area unit,
+        # project size out of range) are dropped exactly like in training
+        # -> InvalidPropertyError -> 422 with the reason
         X_clean = perform_property_data_cleaning(X_raw)
 
         # ADD THIS LINE HERE:
@@ -659,6 +650,9 @@ def predict(data: Data):
             }
         }
 
+    except InvalidPropertyError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
     except Exception as e:
         traceback.print_exc()
         raise HTTPException(status_code=400, detail=str(e))
@@ -666,4 +660,5 @@ def predict(data: Data):
 
 
 if __name__ == "__main__":
+    print("Open in browser: http://localhost:8000/docs")
     uvicorn.run(app="app:app", host="0.0.0.0", port=8000)
