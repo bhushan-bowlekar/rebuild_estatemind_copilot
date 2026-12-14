@@ -12,12 +12,12 @@ concurrency:                    # a new push cancels an older run still in progr
   cancel-in-progress: true
 
 jobs:
+  # ===================== CI: test the model, promote it =====================
   Continuous-Integration:
     runs-on: ubuntu-latest
 
     permissions:
       contents: read            # checkout the code
-      packages: write           # push the Docker image to GitHub Container Registry (ghcr.io)
 
     env:
       DAGSHUB_USER_TOKEN: ${{ secrets.DAGSHUB_TOKEN }}     # used by dagshub.init() in tests/conftest.py
@@ -61,15 +61,40 @@ jobs:
         if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master'
         run: python scripts/promote_model_to_prod.py
 
+      # Shared with the CD job (the Dockerfile copies this file into the image)
+      - name: Upload Run Info
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: model-metadata
+          path: cache/run_information.json
+
+  # ===================== CD: build image, push to GHCR, deploy on Render =====================
+  Continuous-Deployment:
+    needs: Continuous-Integration          # starts only after CI passed
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'   # never for pull requests
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read            # checkout the code
+      packages: write           # push the Docker image to GitHub Container Registry (ghcr.io)
+
+    steps:
+      - name: Code Checkout
+        uses: actions/checkout@v4
+
+      - name: Download Run Info (from CI job)
+        uses: actions/download-artifact@v4
+        with:
+          name: model-metadata
+          path: cache                      # -> cache/run_information.json
+
       # ---------- Docker image -> GitHub Container Registry (instead of AWS ECR) ----------
-      # Only after tests + promotion passed, on a real push to master.
       # The image holds no secrets: the DagsHub token is passed at "docker run" time.
       - name: Set Image Name
-        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master'
         run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"   # ghcr.io needs lowercase
 
       - name: Login to GitHub Container Registry
-        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master'
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -77,14 +102,12 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}     # built in, no extra secret needed
 
       - name: Set up Docker Buildx
-        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master'
         uses: docker/setup-buildx-action@v3
 
       - name: Build and Push Docker Image
-        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master'
         uses: docker/build-push-action@v6
         with:
-          context: .                       # needs cache/run_information.json (pulled by DVC above)
+          context: .
           push: true
           tags: |
             ${{ env.IMAGE }}:latest
@@ -92,18 +115,10 @@ jobs:
           cache-from: type=gha             # reuse layers from the last run (faster builds)
           cache-to: type=gha,mode=max
 
-      # ---------- CD: redeploy the live API on Render ----------
+      # ---------- Redeploy the live API on Render ----------
       # The deploy hook tells Render to pull the new ghcr.io image (latest) and restart.
       # The container then loads the current @production model from DagsHub.
       - name: Deploy to Render
-        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master'
         env:
           RENDER_DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
         run: curl -fsS -X POST "$RENDER_DEPLOY_HOOK" > /dev/null && echo "Render deploy triggered"
-
-      - name: Upload Run Info
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: model-metadata
-          path: cache/run_information.json
