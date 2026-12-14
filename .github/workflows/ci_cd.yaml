@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches: [ master ]
+  pull_request:
+    branches: [ master ]
+  workflow_dispatch:            # lets you run it manually from the Actions tab
+
+concurrency:                    # a new push cancels an older run still in progress
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  Continuous-Integration:
+    runs-on: ubuntu-latest
+
+    env:
+      DAGSHUB_USER_TOKEN: ${{ secrets.DAGSHUB_TOKEN }}     # used by dagshub.init() in tests/conftest.py
+      MLFLOW_TRACKING_USERNAME: bowlekarbhushan88
+      MLFLOW_TRACKING_PASSWORD: ${{ secrets.DAGSHUB_TOKEN }}
+
+    steps:
+      - name: Code Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install Packages
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+          pip install -e .
+
+      # DagsHub storage as DVC remote (no AWS)
+      - name: DVC Pull (only files the tests need)
+        run: |
+          dvc remote modify origin --local auth basic
+          dvc remote modify origin --local user bowlekarbhushan88
+          dvc remote modify origin --local password ${{ secrets.DAGSHUB_TOKEN }}
+          dvc pull cache/run_information.json data/interim/test.csv
+
+      - name: Test Model Registry
+        run: pytest tests/test_model_registry.py -v
+
+      - name: Test Model Performance
+        run: pytest tests/test_model_performance.py -v
+
+      # Promote @staging -> @production only when tests passed, on a real push to master
+      # (never from a pull request). The script also checks the quality gate and that the
+      # new model is not worse than the current production model.
+      - name: Promote Model to Production
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master'
+        run: python scripts/promote_model_to_prod.py
+
+      - name: Upload Run Info
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: model-metadata
+          path: cache/run_information.json

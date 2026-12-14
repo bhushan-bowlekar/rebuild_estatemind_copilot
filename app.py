@@ -162,7 +162,8 @@ def apply_te(X: pd.DataFrame) -> pd.DataFrame:
 run_info = load_json(RUN_INFO_PATH)
 model_name = run_info["model_name"]
 
-MODEL_ALIAS = "staging"
+# "staging" on your PC (default); a deployed server sets MODEL_ALIAS=production
+MODEL_ALIAS = os.getenv("MODEL_ALIAS", "staging")
 registry_uri = f"models:/{model_name}@{MODEL_ALIAS}"
 
 

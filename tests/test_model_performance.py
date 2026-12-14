@@ -21,14 +21,16 @@ from sklearn.pipeline import Pipeline
 
 from conftest import MODEL_ALIAS, ROOT_PATH
 from src.models.model_config import TE_COLS, apply_te
+from src.models.quality_gate import MAX_TEST_MAE, MAX_TEST_MAPE
 
 set_config(transform_output="pandas")
 
 # ============================================================
 # CONFIG
 # ============================================================
-THRESHOLD_MAE = 0.60    # Cr (= 60 lakhs)
-THRESHOLD_MAPE = 25.0   # % average error
+# thresholds come from src/models/quality_gate.py (same values the promote script uses)
+THRESHOLD_MAE = MAX_TEST_MAE      # Cr (= 60 lakhs)
+THRESHOLD_MAPE = MAX_TEST_MAPE    # % average error
 
 TARGET_COL = "price"
 TEST_DATA_PATH = ROOT_PATH / "data" / "interim" / "test.csv"
