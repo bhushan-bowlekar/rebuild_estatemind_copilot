@@ -206,14 +206,14 @@ stages:
       size: 40677569
     - path: src/recommender/content_based_filtering.py
       hash: md5
-      md5: 5c9220bce7f7968b013c4268f4c2db75
-      size: 9612
+      md5: 16851964ce12fcad7e506e58957d54b2
+      size: 9619
     outs:
     - path: cache/recommender/features.npz
       hash: md5
-      md5: 97a441450a07592753cba88f777261d9
-      size: 3002187
+      md5: 660e4c35726726dc5b135335359b01da
+      size: 3090406
     - path: cache/recommender/pipeline.joblib
       hash: md5
-      md5: ad98fe1676664137e9485f55048bed92
-      size: 51175
+      md5: e780f021e519ade09f809a6a378adf4d
+      size: 51223

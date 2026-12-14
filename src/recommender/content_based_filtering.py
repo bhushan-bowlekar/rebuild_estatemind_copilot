@@ -59,7 +59,7 @@ FEATURES_PATH = ARTIFACTS_DIR / "features.npz"
 # =====================================================
 NUMERIC_FEATURES = [
     'locality_rank', 'locality_rating', "environment_rating", "commuting_rating",
-    "places_of_interest_rating", 'bath', 'parking', 'area', 'flat_on_floor',
+    "places_of_interest_rating", 'bed', 'bath', 'parking', 'area', 'flat_on_floor',
     'total_floor', 'balcony', 'project_in_acres', "project_age_months",
     'education_min_km', 'education_mean_km', 'shopping_centre_mean_km',
     'shopping_centre_min_km', 'commercial_hub_mean_km', 'commercial_hub_min_km',
