@@ -92,6 +92,15 @@ jobs:
           cache-from: type=gha             # reuse layers from the last run (faster builds)
           cache-to: type=gha,mode=max
 
+      # ---------- CD: redeploy the live API on Render ----------
+      # The deploy hook tells Render to pull the new ghcr.io image (latest) and restart.
+      # The container then loads the current @production model from DagsHub.
+      - name: Deploy to Render
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master'
+        env:
+          RENDER_DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+        run: curl -fsS -X POST "$RENDER_DEPLOY_HOOK" > /dev/null && echo "Render deploy triggered"
+
       - name: Upload Run Info
         if: always()
         uses: actions/upload-artifact@v4
