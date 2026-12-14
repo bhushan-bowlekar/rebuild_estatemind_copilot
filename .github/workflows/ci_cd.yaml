@@ -15,6 +15,10 @@ jobs:
   Continuous-Integration:
     runs-on: ubuntu-latest
 
+    permissions:
+      contents: read            # checkout the code
+      packages: write           # push the Docker image to GitHub Container Registry (ghcr.io)
+
     env:
       DAGSHUB_USER_TOKEN: ${{ secrets.DAGSHUB_TOKEN }}     # used by dagshub.init() in tests/conftest.py
       MLFLOW_TRACKING_USERNAME: bowlekarbhushan88
@@ -56,6 +60,37 @@ jobs:
       - name: Promote Model to Production
         if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master'
         run: python scripts/promote_model_to_prod.py
+
+      # ---------- Docker image -> GitHub Container Registry (instead of AWS ECR) ----------
+      # Only after tests + promotion passed, on a real push to master.
+      # The image holds no secrets: the DagsHub token is passed at "docker run" time.
+      - name: Set Image Name
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master'
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"   # ghcr.io needs lowercase
+
+      - name: Login to GitHub Container Registry
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}     # built in, no extra secret needed
+
+      - name: Set up Docker Buildx
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master'
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and Push Docker Image
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master'
+        uses: docker/build-push-action@v6
+        with:
+          context: .                       # needs cache/run_information.json (pulled by DVC above)
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:${{ github.sha }}
+          cache-from: type=gha             # reuse layers from the last run (faster builds)
+          cache-to: type=gha,mode=max
 
       - name: Upload Run Info
         if: always()
