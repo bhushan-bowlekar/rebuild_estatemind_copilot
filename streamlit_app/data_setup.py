@@ -1,0 +1,72 @@
+# ===============================
+# data_setup.py  (Streamlit app)
+# ===============================
+#
+# The recommender page needs 2 files that live in DVC (DagsHub), not in git:
+#   - data/cleaned/final_cleaned_rec_data.csv
+#   - cache/recommender/features.npz
+#
+# On your PC they already exist (dvc pull / dvc repro) -> nothing happens.
+# On Streamlit Community Cloud the repo is cloned WITHOUT them, so on first start
+# we run "dvc pull" for just these 2 files, using the DAGSHUB_TOKEN secret.
+#
+# The token is read from Streamlit secrets / environment only. It is never
+# written to git or printed (it goes into .dvc/config.local, which git ignores).
+# ===============================
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT_DIR = Path(__file__).resolve().parents[1]
+DAGSHUB_USER = "bowlekarbhushan88"
+REQUIRED_FILES = [
+    "data/cleaned/final_cleaned_rec_data.csv",
+    "cache/recommender/features.npz",
+]
+
+
+def missing_files() -> list:
+    return [f for f in REQUIRED_FILES if not (ROOT_DIR / f).exists()]
+
+
+def get_token():
+    """DAGSHUB_TOKEN from Streamlit secrets (cloud) or an environment variable."""
+    try:
+        import streamlit as st
+
+        if "DAGSHUB_TOKEN" in st.secrets:
+            return st.secrets["DAGSHUB_TOKEN"]
+    except Exception:  # no secrets.toml on this machine
+        pass
+    return os.environ.get("DAGSHUB_TOKEN")
+
+
+def run_dvc(*args):
+    # capture_output: the token (in "remote modify" args) never reaches the logs
+    result = subprocess.run(
+        [sys.executable, "-m", "dvc", *args],
+        cwd=ROOT_DIR, capture_output=True, text=True,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(f"'dvc {args[0]}' failed: {result.stderr.strip()[-500:]}")
+
+
+def ensure_recommender_files():
+    """Download the recommender files with dvc pull if they are missing."""
+    missing = missing_files()
+    if not missing:
+        return
+
+    token = get_token()
+    if not token:
+        raise RuntimeError(
+            f"Missing {missing} and no DAGSHUB_TOKEN secret is set. "
+            "Locally run: dvc pull. On Streamlit Cloud add DAGSHUB_TOKEN in the app's Secrets."
+        )
+
+    run_dvc("remote", "modify", "origin", "--local", "auth", "basic")
+    run_dvc("remote", "modify", "origin", "--local", "user", DAGSHUB_USER)
+    run_dvc("remote", "modify", "origin", "--local", "password", token)
+    run_dvc("pull", *missing)

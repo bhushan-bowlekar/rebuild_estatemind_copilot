@@ -58,6 +58,12 @@ jobs:
       - name: Test Recommender
         run: pytest tests/test_recommender.py -v
 
+      # Runs the Streamlit pages headless (AppTest): filters, button, no errors
+      - name: Test Streamlit App
+        run: |
+          pip install streamlit==1.68.0
+          pytest tests/test_streamlit_app.py -v
+
       # Promote @staging -> @production only when tests passed, on a real push to master
       # (never from a pull request). The script also checks the quality gate and that the
       # new model is not worse than the current production model.

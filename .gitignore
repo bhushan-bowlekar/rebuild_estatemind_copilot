@@ -87,3 +87,6 @@ target/
 
 # virtual environment
 myenv/
+
+# Streamlit local secrets (DAGSHUB_TOKEN) - never commit
+.streamlit/secrets.toml

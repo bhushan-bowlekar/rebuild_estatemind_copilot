@@ -27,6 +27,7 @@ from src.recommender.content_based_filtering import (  # noqa: E402
     load_recommender,
     recommend_with_constraints,
 )
+from streamlit_app.data_setup import ensure_recommender_files  # noqa: E402
 
 st.set_page_config(page_title="Recommendations | EstateMind", page_icon="🔎", layout="wide")
 
@@ -49,9 +50,10 @@ POOL_FACTOR = 10  # ask the recommender for k * 10, then drop repeats and keep k
 # =============================
 # DATA
 # =============================
-@st.cache_resource(show_spinner="Loading recommender...")
+@st.cache_resource(show_spinner="Loading recommender (first start on the cloud downloads the data)...")
 def get_recommender():
-    """Cleaned data + saved feature matrix (built by 'dvc repro')."""
+    """Cleaned data + saved feature matrix (built by 'dvc repro'; dvc pull on the cloud)."""
+    ensure_recommender_files()
     return load_recommender()
 
 
