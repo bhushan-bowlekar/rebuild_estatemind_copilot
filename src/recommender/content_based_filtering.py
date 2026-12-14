@@ -31,7 +31,7 @@ from sklearn.compose import make_column_transformer
 from sklearn.impute import SimpleImputer
 from sklearn.metrics.pairwise import cosine_similarity
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import Normalizer, OneHotEncoder
+from sklearn.preprocessing import Normalizer, OneHotEncoder, StandardScaler
 
 # =====================================================
 # LOGGER SETUP
@@ -80,14 +80,22 @@ PARTIAL_MATCH_FILTERS = ['location', 'transportation_hubs_clean', 'builder']
 def build_pipeline() -> Pipeline:
     """
     Convert property rows into a clean numeric matrix and scale every row to length 1:
-    - numbers: missing -> median
+    - numbers: missing -> median, then StandardScaler (mean 0, std 1)
     - categories (type, ownership, facing, city, furnish, status): missing -> most frequent, one-hot
     - builder / location: missing -> "missing", one-hot
-    - amenity score: missing -> median
+    - amenity score: missing -> median, then StandardScaler
     - Normalizer: each row scaled to length 1, so cosine similarity compares direction, not size
+
+    Why StandardScaler: without it, big raw numbers (costpersqft ~ 10,000s,
+    area ~ 1,000s) fill almost the whole vector, every pair of properties scores
+    ~1.0 and city, builder, location, BHK barely matter. Scaled, each feature
+    has a fair say.
     """
     preprocessor = make_column_transformer(
-        (Pipeline([('impute', SimpleImputer(strategy="median"))]), NUMERIC_FEATURES),
+        (Pipeline([
+            ('impute', SimpleImputer(strategy="median")),
+            ('scale', StandardScaler())
+        ]), NUMERIC_FEATURES),
 
         (Pipeline([
             ('impute', SimpleImputer(strategy="most_frequent")),
@@ -100,7 +108,8 @@ def build_pipeline() -> Pipeline:
         ]), LOCATION_COLS),
 
         (Pipeline([
-            ('impute', SimpleImputer(strategy="median"))
+            ('impute', SimpleImputer(strategy="median")),
+            ('scale', StandardScaler())
         ]), AMENITY_SCORE_COL),
     )
 
