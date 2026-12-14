@@ -1,0 +1,5 @@
+outs:
+- md5: 4eacd0b016313bbe9f6742020f8afc09
+  size: 15850145
+  hash: md5
+  path: magic_text_webscrapping.csv

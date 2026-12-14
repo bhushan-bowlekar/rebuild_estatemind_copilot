@@ -79,21 +79,22 @@ stages:
       - cache/model_registry/registered_model_info.json # Registered model details, including model name, version, alias, run ID and model source.
 
 
-  # # ============================================================
-  # # RECOMMENDATION PIPELINE
-  # # ============================================================
+  # ============================================================
+  # RECOMMENDATION PIPELINE
+  # ============================================================
+  property_data_cleaning_rec:
+    cmd: python -m src.recommender.data_cleaning_rec     # shared basic_cleaning + recommender-only steps
+    deps:
+      - data/raw/f_original magicbricks cleaned 12022 data.csv
+      - data/raw/magic_text_webscrapping.csv               # web-scraped project text (reviews, rent, features)
+      - src/data/data_cleaning.py                          # shared cleaning used by both pipelines
+      - src/recommender/data_cleaning_rec.py
+    outs:
+      - data/cleaned/final_cleaned_rec_data.csv
 
-  # property_data_cleaning_rec:
-  #   cmd: python -m src.data.data_cleaning_rec
-  #   deps:
-  #     - data/raw/f_original magicbricks cleaned 12022 data.csv
-  #     - src/data/data_cleaning_rec.py
-  #   outs:
-  #     - data/cleaned/final_cleaned_rec_data.csv
-
-  
+  # added in step 3 together with src/recommender/content_based_filtering.py
   # recommender_build:
-  #   cmd: python -m src.data.content_based_filtering
+  #   cmd: python -m src.recommender.content_based_filtering
   #   deps:
   #     - data/cleaned/final_cleaned_rec_data.csv
   #     - src/data/content_based_filtering.py
