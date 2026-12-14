@@ -92,12 +92,11 @@ stages:
     outs:
       - data/cleaned/final_cleaned_rec_data.csv
 
-  # added in step 3 together with src/recommender/content_based_filtering.py
-  # recommender_build:
-  #   cmd: python -m src.recommender.content_based_filtering
-  #   deps:
-  #     - data/cleaned/final_cleaned_rec_data.csv
-  #     - src/data/content_based_filtering.py
-  #   outs:
-  #     - cache/recommender/pipeline.joblib
-  #     - cache/recommender/features.npz
+  recommender_build:
+    cmd: python -m src.recommender.content_based_filtering   # fit feature pipeline, save matrix
+    deps:
+      - data/cleaned/final_cleaned_rec_data.csv
+      - src/recommender/content_based_filtering.py
+    outs:
+      - cache/recommender/pipeline.joblib     # fitted feature pipeline (impute + one-hot + normalize)
+      - cache/recommender/features.npz        # feature matrix, one row per property (for cosine similarity)
