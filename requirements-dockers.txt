@@ -1,0 +1,22 @@
+# Packages needed only to RUN the prediction API (app.py) inside Docker.
+# Versions match myenv / CI so the pickled model loads the same way.
+
+# API
+fastapi==0.166.0
+uvicorn==0.56.0
+pydantic==2.14.4
+
+# data + ML
+numpy==2.4.6
+pandas==3.1.2
+scipy==1.17.1
+scikit-learn==1.9.1
+joblib==1.6.0
+lightgbm==4.7.0
+xgboost-cpu==3.2.0   # same "import xgboost", without the ~200 MB GPU (nccl) libs
+category-encoders==2.13.0
+PyYAML==6.0.4
+
+# model registry (DagsHub MLflow)
+mlflow==3.18.1
+dagshub==0.7.3

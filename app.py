@@ -61,10 +61,14 @@ os.environ["MLFLOW_HTTP_REQUEST_RETRY_DELAY"] = "1"
 # DAGSHUB + MLFLOW SETUP
 # =====================================================
 
-dagshub_token = os.getenv("DAGSHUB_TOKEN")
+# DAGSHUB_TOKEN (docker run / server) or DAGSHUB_USER_TOKEN (CI) both work
+dagshub_token = os.getenv("DAGSHUB_TOKEN") or os.getenv("DAGSHUB_USER_TOKEN")
 
 if dagshub_token:
-    os.environ["DAGSHUB_USER_TOKEN"] = dagshub_token  # ensure SDK reads it
+    # Register the token directly: "import dagshub" has already read the env
+    # vars, so setting DAGSHUB_USER_TOKEN here would be ignored and dagshub
+    # would fall back to a browser login (which crashes inside Docker).
+    dagshub.auth.add_app_token(dagshub_token)
     dagshub.init(
         repo_owner="bowlekarbhushan88",
         repo_name="rebuild_estatemind_copilot",
@@ -159,7 +163,7 @@ def apply_te(X: pd.DataFrame) -> pd.DataFrame:
 # =====================================================
 # LOAD MODEL INFO
 # =====================================================
-run_info = load_json(RUN_INFO_PATH)
+run_info = load_json(RUN_INFO_PATH)   
 model_name = run_info["model_name"]
 
 # "staging" on your PC (default); a deployed server sets MODEL_ALIAS=production

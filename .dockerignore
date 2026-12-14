@@ -1,0 +1,31 @@
+# Keep the Docker build context small: the Dockerfile copies only app.py,
+# params.yaml, src/ and cache/run_information.json.
+
+# virtual env / git / tooling
+myenv/
+.git/
+.github/
+.dvc/
+.vscode/
+__pycache__/
+**/__pycache__/
+*.pyc
+.pytest_cache/
+
+# data, notebooks, docs, reports
+data/
+notebooks/
+docs/
+references/
+reports/
+models/
+
+# local model artifacts (the API loads them from the MLflow registry)
+cache/artifacts_auto/
+cache/evaluation/
+cache/model_registry/
+cache/predictions/
+
+# secrets
+.env
+.dvc/config.local
