@@ -1,0 +1,4 @@
+[core]
+    remote = origin
+['remote "origin"']
+    url = https://dagshub.com/bowlekarbhushan88/rebuild_estatemind_copilot.dvc
