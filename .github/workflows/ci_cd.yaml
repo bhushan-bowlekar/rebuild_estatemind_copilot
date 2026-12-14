@@ -47,12 +47,16 @@ jobs:
           dvc remote modify origin --local user bowlekarbhushan88
           dvc remote modify origin --local password ${{ secrets.DAGSHUB_TOKEN }}
           dvc pull cache/run_information.json data/interim/test.csv
+          dvc pull data/cleaned/final_cleaned_rec_data.csv cache/recommender/features.npz cache/recommender/pipeline.joblib
 
       - name: Test Model Registry
         run: pytest tests/test_model_registry.py -v
 
       - name: Test Model Performance
         run: pytest tests/test_model_performance.py -v
+
+      - name: Test Recommender
+        run: pytest tests/test_recommender.py -v
 
       # Promote @staging -> @production only when tests passed, on a real push to master
       # (never from a pull request). The script also checks the quality gate and that the
