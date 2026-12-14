@@ -9,8 +9,8 @@ stages:
       size: 49763296
     - path: src/data/data_cleaning.py
       hash: md5
-      md5: 26cab2c97211adca5255aa202ff24c30
-      size: 79430
+      md5: 9acd041c1e7e7335f15df24dd3b1bd08
+      size: 81262
     outs:
     - path: data/cleaned/property_cleaned.csv
       hash: md5

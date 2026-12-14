@@ -17,6 +17,13 @@
 #     API row it would delete real feature columns)
 # In prediction mode perform_property_data_cleaning raises InvalidPropertyError
 # with the reason when every input row was dropped.
+#
+# basic_cleaning() is also SHARED with the recommender
+# (src/recommender/data_cleaning_rec.py). It returns the full cleaned table;
+# select_price_columns() then keeps only the price model's columns. A few
+# columns are kept in basic_cleaning only for the recommender
+# (bhk_type, ap_pjt_url, costpersqft, am_* amenity columns) and are dropped
+# for the price model in select_price_columns().
 # ===============================
 
 
@@ -136,8 +143,9 @@ def basic_cleaning(data: pd.DataFrame, training: bool = False) -> pd.DataFrame:
             df[col] = values
 
     #drop unwanted columns
-    df = df.drop(['@id','@type','bhk_type' ,'locality_url','md_booking amount','md_loan offered','ap_price','ap_price per sqft','ap_configuration',
-              'ap_pjt_url','ap_ratings','ap_reviews_by','headings_with_ratings','aboutpjt_bhk','2 bhk flat',
+    # ('bhk_type' and 'ap_pjt_url' are kept for the recommender; select_price_columns drops them)
+    df = df.drop(['@id','@type','locality_url','md_booking amount','md_loan offered','ap_price','ap_price per sqft','ap_configuration',
+              'ap_ratings','ap_reviews_by','headings_with_ratings','aboutpjt_bhk','2 bhk flat',
               '3 bhk flat','1 bhk flat','studio apartment','4 bhk flat','5 bhk flat', 
               'multistorey apartment', '3 bhk villa', '4 bhk villa', 'residential plot', '2 bhk builder', '3 bhk builder','4 bhk penthouse','5 bhk penthouse', 
               '6 bhk flat','rent','commercial office space','3 bhk penthouse'],axis=1,errors="ignore")
@@ -157,7 +165,7 @@ def basic_cleaning(data: pd.DataFrame, training: bool = False) -> pd.DataFrame:
     df = df.drop_duplicates()
 
     # These raw columns were only used for features that are dropped at the end
-    # (emi, costpersqft, powercut_hours, authority_approval_clean, rera_id_grouped,
+    # (emi, powercut_hours, authority_approval_clean, rera_id_grouped,
     # nearby_landmarks, price_category), so they are dropped here instead.
     df = df.drop(columns=['emi', 'md_status of electricity', 'md_authority approval', 'md_rera id', 'md_landmarks'],
                  errors="ignore")
@@ -312,6 +320,16 @@ def basic_cleaning(data: pd.DataFrame, training: bool = False) -> pd.DataFrame:
     use_raw_area = df['f_area'].isna() & raw_area.notna()
     raw_area_value = raw_area.str.extract(r'([\d,\.]+)')[0].str.replace(',', '').astype(float) # Extract leading number and convert to float
     df['f_area'] = np.where(use_raw_area, raw_area_value, df['f_area'])
+
+    # Listing cost per sqft (for the recommender only): the "₹x/sqft" in the area
+    # text, or price / area when the area came from the raw 'area' column.
+    # It comes from the asking price, so it exists only when price is known
+    # (training data) and select_price_columns drops it for the price model.
+    if training:
+        carpet_cps = area_work.str.extract(r'₹([\d,\.]+)')[0].str.replace(',', '').astype(float)
+        super_cps = super_work.str.extract(r'₹([\d,\.]+)')[0].str.replace(',', '').astype(float)
+        price_cps = np.round(df['price'] * (10**7) / raw_area_value, 2)
+        df['costpersqft'] = np.where(use_raw_area, price_cps, carpet_cps.combine_first(super_cps))
 
     # Unsupported units (sqm / kanal carpet area, sqms / sqyr super built-up area)
     bad_units = df['area_unit'].isin(['sqm', 'kanal']) | df['initial_unit'].isin(['sqms', 'sqyr'])
@@ -1307,8 +1325,8 @@ def basic_cleaning(data: pd.DataFrame, training: bool = False) -> pd.DataFrame:
 
     df = df.drop(columns="amenities")
 
-    # Step 3: Drop original 'am_' columns
-    df = df.drop(columns=am_cols)
+    # Step 3: original 'am_' columns are kept for the recommender (amenities text);
+    # select_price_columns drops them for the price model.
 
     #--------------------------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -1484,8 +1502,21 @@ def basic_cleaning(data: pd.DataFrame, training: bool = False) -> pd.DataFrame:
 
 
     #--------------------------------------------------------------------------------------------------------------------------------------------------------------
-    
+
+    # Full shared table (price model AND recommender). select_price_columns()
+    # keeps only the price model's columns.
+    logger.info(f"basic_cleaning done | shape: {df.shape}")
+    df.attrs["dropped_reasons"] = dropped_reasons
+    return df
+
+
+def select_price_columns(data: pd.DataFrame) -> pd.DataFrame:
+    """Price model: drop helper, text and id columns, plus the recommender-only columns."""
+    df = data.copy()
+    am_cols = [col for col in df.columns if col.startswith('am_')]
+
     #drop columns
+    df = df.drop(['bhk_type', 'ap_pjt_url'] + am_cols, axis=1, errors="ignore")  # recommender-only
     df = df.drop(['numberofrooms','bb_beds','leftbb_beds','bb_bed','leftbb_bed','multi_bed_filled','bb_baths','leftbb_baths','bb_bath','leftbb_bath','multi_bath_filled',
              'bb_covered-parking','leftbb_covered-parking','many_car parking','leftmany_car parking','md_price breakup','property_loc','many_transaction type',
              'leftmany_transaction type','many_type of ownership','leftmany_type of ownership','many_status', 'leftmany_status','many_lifts','md_lift','leftmany_lifts',
@@ -1500,8 +1531,7 @@ def basic_cleaning(data: pd.DataFrame, training: bool = False) -> pd.DataFrame:
              'url','image','image_urls','name','wholeaddress','address','powercut_hours','id','price_category','costpersqft','emi', 'authority_approval_clean','rera_id_grouped',
              'nearby_landmarks'
             ],axis=1,errors="ignore") # 'locality_rank', 'locality_url_rating'
-    logger.info(f"basic_cleaning done | shape: {df.shape}")
-    df.attrs["dropped_reasons"] = dropped_reasons
+    logger.info(f"select_price_columns done | shape: {df.shape}")
     return df
 
 def property_missingness_identification(data: pd.DataFrame) -> pd.DataFrame:
@@ -1523,8 +1553,9 @@ def perform_property_data_cleaning(data: pd.DataFrame, training: bool = False) -
     row is dropped, InvalidPropertyError is raised with the reason(s).
     """
     logger.info(f"Starting full property data cleaning pipeline | training={training}")
-    basic = basic_cleaning(data, training=training)
-    dropped_reasons = basic.attrs.get("dropped_reasons", [])
+    full = basic_cleaning(data, training=training)
+    dropped_reasons = full.attrs.get("dropped_reasons", [])
+    basic = select_price_columns(full)
     cleaned_data = property_missingness_identification(basic)
     if not training and cleaned_data.empty:
         reasons = ", ".join(dropped_reasons) or "invalid input"
