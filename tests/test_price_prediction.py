@@ -1,0 +1,137 @@
+# ===============================
+# test_price_prediction.py
+# ===============================
+#
+# Price prediction page + its helpers (streamlit_app/price_model.py).
+# Uses the local model artifacts and data/interim/*.csv (dvc pull / dvc repro).
+# ===============================
+
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+from streamlit.testing.v1 import AppTest
+
+from streamlit_app.price_model import (
+    add_ratio_features,
+    build_input,
+    load_price_model,
+    locality_rows,
+    locality_template,
+    predict_price,
+    price_range,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
+PAGE = str(ROOT / "streamlit_app" / "pages" / "price_prediction.py")
+RATIO_COLS = [
+    "bath_bed_ratio", "bed_area_ratio", "project_density", "floor_ratio", "remaining_floors",
+    "area_per_bedroom", "area_per_parking", "lift_to_total_floor_ratio",
+]
+
+
+@pytest.fixture(scope="module")
+def model():
+    return load_price_model()
+
+
+def estimate(model, city, location, bed, area, **extra):
+    rows = locality_rows(model["train"], city, location, bed)
+    X = build_input(locality_template(rows), {"bed": bed, "area": area, **extra})
+    return predict_price(model, X)
+
+
+# =============================
+# HELPERS
+# =============================
+def test_ratio_features_match_cleaning_code(model):
+    rows = model["train"].head(500)
+    recomputed = add_ratio_features(rows)
+    for col in RATIO_COLS:
+        assert np.allclose(recomputed[col], rows[col], equal_nan=True), col
+
+
+def test_real_listing_rows_predict_close_to_price(model):
+    rows = model["train"].head(50)
+    preds = [predict_price(model, rows.drop(columns=["price"]).iloc[[i]]) for i in range(len(rows))]
+    errors = np.abs(np.array(preds) - rows["price"].to_numpy()) / rows["price"].to_numpy()
+    assert np.median(errors) < 0.15
+
+
+def test_estimate_from_few_inputs_is_accurate_on_unseen_flats(model):
+    # what the page does: only city, location, BHK, area, furnishing, status from the user
+    test = pd.read_csv(ROOT / "data" / "interim" / "test.csv", low_memory=False).sample(150, random_state=0)
+    errors = []
+    for _, flat in test.iterrows():
+        if locality_rows(model["train"], flat.city, flat.location, flat.bed).empty:
+            continue
+        pred = estimate(model, flat.city, flat.location, flat.bed, flat.area,
+                        furnish=flat.furnish if pd.notna(flat.furnish) else None,
+                        status=flat.status if pd.notna(flat.status) else None)
+        errors.append(abs(pred - flat.price) / flat.price)
+    assert len(errors) > 100
+    assert np.median(errors) < 0.20  # measured: ~12%
+
+
+def test_bigger_flat_costs_more(model):
+    small = estimate(model, "thane", "thane west", 2.0, 550)
+    big = estimate(model, "thane", "thane west", 2.0, 1100)
+    assert big > small
+
+
+def test_build_input_uses_user_values_and_keeps_typical_ones(model):
+    rows = locality_rows(model["train"], "thane", "thane west", 2.0)
+    template = locality_template(rows)
+    X = build_input(template, {"bed": 2.0, "area": 700.0, "bath": None, "status": "under construction"})
+    row = X.iloc[0]
+    assert row["area"] == 700 and row["bath"] == template["bath"]  # None -> typical value
+    assert row["construction"] == "under construction" and row["property_type"] == "new property"
+    assert pd.isna(row["project_name"]) and pd.isna(row["builder"])  # no project chosen
+    assert row["area_per_bedroom"] == 350  # ratios recomputed from the user's values
+
+
+def test_locality_rows_falls_back_to_all_bhk_when_few():
+    train = pd.DataFrame({"city": ["c"] * 4, "location": ["l"] * 4, "bed": [2.0, 2.0, 2.0, 3.0]})
+    assert len(locality_rows(train, "c", "l", 2.0)) == 3  # enough 2 BHK
+    assert len(locality_rows(train, "c", "l", 3.0)) == 4  # one 3 BHK -> whole location
+
+
+def test_price_range():
+    assert price_range(2.0, 18) == pytest.approx((1.64, 2.36))
+
+
+# =============================
+# PAGE
+# =============================
+def metric(at, label):
+    return next(m for m in at.metric if m.label == label)
+
+
+def cr(value: str) -> float:
+    return float(value.replace("₹", "").replace(" Cr", ""))
+
+
+def test_page_shows_estimate_and_updates():
+    at = AppTest.from_file(PAGE, default_timeout=120).run()
+    assert not at.exception, at.exception
+    first = cr(metric(at, "Estimated price").value)
+    assert first > 0 and {m.label for m in at.metric} >= {"Likely range", "₹ per sqft"}
+
+    at.number_input(key="pp_area").set_value(1300).run()
+    assert cr(metric(at, "Estimated price").value) > first
+
+
+def test_changing_city_keeps_a_valid_location():
+    at = AppTest.from_file(PAGE, default_timeout=120).run()
+    at.selectbox(key="pp_city").set_value("palghar").run()
+    assert not at.exception, at.exception
+    assert "Palghar" in at.subheader[0].value
+
+
+def test_floor_above_total_floors_warns():
+    at = AppTest.from_file(PAGE, default_timeout=120).run()
+    at.number_input(key="pp_floor").set_value(20)
+    at.number_input(key="pp_total_floor").set_value(10).run()
+    assert at.warning and "Floor is higher" in at.warning[0].value
+    assert not at.metric

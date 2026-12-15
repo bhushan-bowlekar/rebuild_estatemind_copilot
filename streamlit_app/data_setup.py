@@ -2,13 +2,13 @@
 # data_setup.py  (Streamlit app)
 # ===============================
 #
-# The recommender page needs 2 files that live in DVC (DagsHub), not in git:
-#   - data/cleaned/final_cleaned_rec_data.csv
-#   - cache/recommender/features.npz
+# The pages need files that live in DVC (DagsHub), not in git:
+#   - recommendations: data/cleaned/final_cleaned_rec_data.csv, cache/recommender/features.npz
+#   - price prediction: the model artifacts + training data (PRICE_FILES in price_model.py)
 #
 # On your PC they already exist (dvc pull / dvc repro) -> nothing happens.
 # On Streamlit Community Cloud the repo is cloned WITHOUT them, so on first start
-# we run "dvc pull" for just these 2 files, using the DAGSHUB_TOKEN secret.
+# we run "dvc pull" for just the missing files, using the DAGSHUB_TOKEN secret.
 #
 # The token is read from Streamlit secrets / environment only. It is never
 # written to git or printed (it goes into .dvc/config.local, which git ignores).
@@ -27,8 +27,8 @@ REQUIRED_FILES = [
 ]
 
 
-def missing_files() -> list:
-    return [f for f in REQUIRED_FILES if not (ROOT_DIR / f).exists()]
+def missing_files(files=REQUIRED_FILES) -> list:
+    return [f for f in files if not (ROOT_DIR / f).exists()]
 
 
 def get_token():
@@ -55,7 +55,12 @@ def run_dvc(*args):
 
 def ensure_recommender_files():
     """Download the recommender files with dvc pull if they are missing."""
-    missing = missing_files()
+    ensure_files(REQUIRED_FILES)
+
+
+def ensure_files(files: list):
+    """Download the given DVC-tracked files with dvc pull if any are missing."""
+    missing = missing_files(files)
     if not missing:
         return
 
