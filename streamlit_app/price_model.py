@@ -165,3 +165,10 @@ def price_range(price: float, mape: float) -> tuple:
 def market_rate(rows: pd.DataFrame) -> float:
     """Median listed ₹ per sqft of the given listings (price is in Cr)."""
     return float((rows["price"] * 1e7 / rows["area"]).median())
+
+
+def compare_text(diff: float) -> str:
+    """Price per sqft vs the location in words: 12.3 -> '12% above flats here'."""
+    if round(diff) == 0:
+        return "same as flats here"
+    return f"{abs(diff):.0f}% {'above' if diff > 0 else 'below'} flats here"

@@ -25,6 +25,7 @@ from streamlit_app.data_setup import ensure_files  # noqa: E402
 from streamlit_app.price_model import (  # noqa: E402
     PRICE_FILES,
     build_input,
+    compare_text,
     locality_rows,
     locality_template,
     market_rate,
@@ -48,6 +49,12 @@ def get_model():
 
 def title(text) -> str:
     return str(text).title()
+
+
+def reset_inputs():
+    """Back to the defaults: drop every input of this page from session state."""
+    for key in [k for k in st.session_state if str(k).startswith("pp_")]:
+        del st.session_state[key]
 
 
 model = get_model()
@@ -91,22 +98,32 @@ with st.container(border=True):
     template = locality_template(rows)
 
     with st.expander("More details (optional)"):
-        st.caption("Leave empty to use what is typical for this location.")
+        st.caption("Already filled with what is typical for a flat like this here. Change any value.")
         c1, c2, c3, c4, c5 = st.columns(5)
+        place = f"{city}_{location}_{bed}"  # new place / BHK -> fields refill with its typical values
 
-        def optional_number(col, label, field, key, max_value):
+        def detail(col, label, field, name, max_value):
             typical = template.get(field)
-            hint = f"Typical: {typical:.0f}" if typical == typical else "Typical: unknown"  # NaN check
-            return col.number_input(label, min_value=0, max_value=max_value, value=None, step=1,
-                                    placeholder=hint, key=key)
+            start = 1 if typical != typical else int(min(max(round(typical), 0), max_value))  # NaN -> 1
+            return col.number_input(label, min_value=0, max_value=max_value, value=start, step=1,
+                                    key=f"pp_{name}_{place}")
 
-        bath = optional_number(c1, "Bathrooms", "bath", "pp_bath", 10)
-        balcony = optional_number(c2, "Balconies", "balcony", "pp_balcony", 8)
-        parking = optional_number(c3, "Parking", "parking", "pp_parking", 10)
-        floor = optional_number(c4, "Floor", "flat_on_floor", "pp_floor", 100)
-        total_floor = optional_number(c5, "Total floors", "total_floor", "pp_total_floor", 100)
+        bath = detail(c1, "Bathrooms", "bath", "bath", 10)
+        balcony = detail(c2, "Balconies", "balcony", "balcony", 8)
+        parking = detail(c3, "Parking", "parking", "parking", 10)
+        floor = detail(c4, "Floor", "flat_on_floor", "floor", 100)
+        total_floor = detail(c5, "Total floors", "total_floor", "total_floor", 100)
 
-if floor is not None and total_floor is not None and floor > total_floor:
+    st.button("Reset", icon=":material/restart_alt:", on_click=reset_inputs, key="pp_reset")
+    # same amber as "Reset filters" on the recommendations page
+    st.html(
+        "<style>"
+        ".st-key-pp_reset button {background:#b45309; border-color:#b45309; color:#fff;}"
+        ".st-key-pp_reset button:hover {background:#92400e; border-color:#92400e; color:#fff;}"
+        "</style>"
+    )
+
+if floor > total_floor:
     st.warning("Floor is higher than total floors. Please check these two values.")
     st.stop()
 
@@ -128,25 +145,30 @@ st.subheader(f"{bed} BHK · {area:,} sqft in {title(location)}, {title(city)}")
 with st.container(horizontal=True):
     st.metric("Estimated price", f"₹{price:.2f} Cr", border=True, icon=":material/sell:")
     st.metric("Likely range", f"₹{low:.2f} – {high:.2f} Cr", border=True, icon=":material/straighten:",
-              help=f"± the model's typical error on unseen flats ({model['test_mape']:.0f}%).")
+              help=f"The real price will most likely be in this range (our estimates are off by about "
+                   f"{model['test_mape']:.0f}% on average).")
     st.metric(
-        "₹ per sqft", f"₹{rate:,.0f}", delta=f"{diff:+.0f}% vs listings here",
+        "₹ per sqft", f"₹{rate:,.0f}", delta=compare_text(diff),
         delta_color="off", delta_arrow="off", border=True, icon=":material/square_foot:",
-        help=f"Listings used: median ₹{local_rate:,.0f}/sqft.",
+        help=f"Flats listed in {title(location)} usually ask about ₹{local_rate:,.0f} per sqft.",
     )
 
-bhk_note = f"{bed} BHK listings" if (rows["bed"] == bed).all() else "listings (all BHK, few of this size)"
-st.caption(f"Compared with {len(rows)} {bhk_note} in {title(location)}.")
+same_bhk = (rows["bed"] == bed).all()
+similar = f"{len(rows)} similar {bed} BHK flats" if same_bhk else f"{len(rows)} flats (few {bed} BHK ones)"
+st.caption(f"Compared with {similar} listed for sale in {title(location)}.")
 
-with st.expander("How is this estimated?"):
+with st.expander("How do we estimate this?"):
     st.markdown(
         f"""
-- The model (Random Forest, test R² 0.88) uses ~70 features: size, rooms, floor,
-  amenities, distance to schools / stations / malls, locality ratings and more.
-- You enter the main ones. The rest are the **typical values** (median / most common)
-  of the {len(rows)} {bhk_note} in {title(location)} from the training data.
-- Ratio features (area per bedroom, floor ratio, ...) are recomputed from your inputs,
-  then the same target encoding + preprocessing as the API is applied.
-- The model predicts log(price); the page converts it back to ₹ Cr.
+- We learned prices from **{len(train):,} real flats** listed for sale in Mumbai, Thane,
+  Navi Mumbai and Palghar.
+- The price depends on much more than size: the floor, amenities, how close schools,
+  stations and malls are, and how people rate the area.
+- You give us the basics. For everything else we assume a **typical flat** like the
+  {similar} in {title(location)}.
+- No estimate is exact: on flats we had never seen, we were off by about
+  {model['test_mape']:.0f}% on average. That is why we also show a **likely range**.
+- **₹ per sqft** tells you if this estimate is cheaper (−) or dearer (+) than what
+  flats in {title(location)} usually ask.
 """
     )
