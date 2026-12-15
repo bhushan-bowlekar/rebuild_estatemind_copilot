@@ -16,6 +16,7 @@ from streamlit.testing.v1 import AppTest
 from streamlit_app.price_model import (
     add_ratio_features,
     build_input,
+    compare_text,
     load_price_model,
     locality_rows,
     locality_template,
@@ -129,9 +130,38 @@ def test_changing_city_keeps_a_valid_location():
     assert "Palghar" in at.subheader[0].value
 
 
+def number_input(at, label):
+    return next(n for n in at.number_input if n.label == label)
+
+
+def test_details_are_prefilled_so_plus_minus_work():
+    at = AppTest.from_file(PAGE, default_timeout=120).run()
+    for label in ["Bathrooms", "Balconies", "Parking", "Floor", "Total floors"]:
+        assert number_input(at, label).value is not None, label
+
+
 def test_floor_above_total_floors_warns():
     at = AppTest.from_file(PAGE, default_timeout=120).run()
-    at.number_input(key="pp_floor").set_value(20)
-    at.number_input(key="pp_total_floor").set_value(10).run()
+    number_input(at, "Floor").set_value(20)
+    number_input(at, "Total floors").set_value(10).run()
     assert at.warning and "Floor is higher" in at.warning[0].value
     assert not at.metric
+
+
+def test_reset_restores_defaults():
+    at = AppTest.from_file(PAGE, default_timeout=120).run()
+    default_price = metric(at, "Estimated price").value
+    at.selectbox(key="pp_city").set_value("thane").run()
+    at.number_input(key="pp_area").set_value(1200).run()
+    number_input(at, "Floor").set_value(3).run()
+
+    next(b for b in at.button if b.label == "Reset").click().run()
+    assert at.selectbox(key="pp_city").value == "mumbai"
+    assert at.number_input(key="pp_area").value == 650
+    assert metric(at, "Estimated price").value == default_price
+
+
+def test_compare_text():
+    assert compare_text(12.4) == "12% above flats here"
+    assert compare_text(-7.6) == "8% below flats here"
+    assert compare_text(0.3) == "same as flats here"
