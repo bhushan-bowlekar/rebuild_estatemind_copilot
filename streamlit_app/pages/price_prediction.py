@@ -51,10 +51,22 @@ def title(text) -> str:
     return str(text).title()
 
 
+# Every input key ends with a version number. Reset bumps it, so the browser
+# draws brand-new widgets with their defaults (only deleting the old values
+# left the old numbers on screen).
+st.session_state.setdefault("pp_version", 0)
+
+
+def k(name: str) -> str:
+    return f"pp_{name}_v{st.session_state['pp_version']}"
+
+
 def reset_inputs():
-    """Back to the defaults: drop every input of this page from session state."""
-    for key in [k for k in st.session_state if str(k).startswith("pp_")]:
+    """Back to the defaults for every input on this page."""
+    old = st.session_state["pp_version"]
+    for key in [key for key in st.session_state if str(key).endswith(f"_v{old}")]:
         del st.session_state[key]
+    st.session_state["pp_version"] = old + 1
 
 
 model = get_model()
@@ -72,49 +84,58 @@ st.caption(
 with st.container(border=True):
     c1, c2 = st.columns(2)
     cities = sorted(train["city"].dropna().unique())
-    city = c1.selectbox("City", cities, format_func=title, key="pp_city")
+    city = c1.selectbox("City", cities, format_func=title, key=k("city"))
 
     counts = train.loc[train["city"] == city, "location"].value_counts()
     locations = sorted(counts.index)
     location = c2.selectbox(
         "Location", locations, index=locations.index(counts.index[0]),  # default: most listed
-        format_func=title, key="pp_location",
+        format_func=title, key=k("location"),
         help="Start typing to search.",
     )
 
     c1, c2 = st.columns(2)
     bed = c1.segmented_control("BHK", BHK_OPTIONS, default=2, format_func=lambda b: f"{b} BHK",
-                               key="pp_bed", required=True)
+                               key=k("bed"), required=True)
     area = c2.number_input("Carpet area (sqft)", min_value=150, max_value=12000, value=650, step=10,
-                           key="pp_area")
+                           key=k("area"),
+                           help="Usable area inside the flat, from 150 to 12,000 sqft. "
+                                "Type a number and press Enter, or use − / +.")
 
     c1, c2 = st.columns(2)
     furnish = c1.segmented_control("Furnishing", list(FURNISH), default="unfurnished",
-                                   format_func=FURNISH.get, key="pp_furnish", required=True)
+                                   format_func=FURNISH.get, key=k("furnish"), required=True)
     status = c2.segmented_control("Status", list(STATUS), default="ready to move",
-                                  format_func=STATUS.get, key="pp_status", required=True)
+                                  format_func=STATUS.get, key=k("status"), required=True)
 
     rows = locality_rows(train, city, location, float(bed))
     template = locality_template(rows)
 
     with st.expander("More details (optional)"):
-        st.caption("Already filled with what is typical for a flat like this here. Change any value.")
+        st.caption(
+            "Already filled with what is typical for a flat like this here. "
+            "To change a value, type a number and press Enter, or use − / +."
+        )
         c1, c2, c3, c4, c5 = st.columns(5)
         place = f"{city}_{location}_{bed}"  # new place / BHK -> fields refill with its typical values
 
-        def detail(col, label, field, name, max_value):
+        def detail(col, label, field, name, low, high, help_text):
             typical = template.get(field)
-            start = 1 if typical != typical else int(min(max(round(typical), 0), max_value))  # NaN -> 1
-            return col.number_input(label, min_value=0, max_value=max_value, value=start, step=1,
-                                    key=f"pp_{name}_{place}")
+            start = low if typical != typical else int(min(max(round(typical), low), high))  # NaN -> low
+            return col.number_input(f"{label} ({low}–{high})", min_value=low, max_value=high,
+                                    value=start, step=1, key=k(f"{name}_{place}"),
+                                    help=f"{help_text} Allowed: {low} to {high}.")
 
-        bath = detail(c1, "Bathrooms", "bath", "bath", 10)
-        balcony = detail(c2, "Balconies", "balcony", "balcony", 8)
-        parking = detail(c3, "Parking", "parking", "parking", 10)
-        floor = detail(c4, "Floor", "flat_on_floor", "floor", 100)
-        total_floor = detail(c5, "Total floors", "total_floor", "total_floor", 100)
+        bath = detail(c1, "Bathrooms", "bath", "bath", 1, 10, "Number of bathrooms in the flat.")
+        balcony = detail(c2, "Balconies", "balcony", "balcony", 0, 8, "Number of balconies in the flat.")
+        parking = detail(c3, "Parking", "parking", "parking", 0, 10, "Number of parking spaces that come with the flat.")
+        floor = detail(c4, "Floor", "flat_on_floor", "floor", 0, 100,
+                       "The floor the flat is on. 0 = ground floor, 1 = first floor, and so on.")
+        total_floor = detail(c5, "Total floors", "total_floor", "total_floor", 1, 100,
+                             "How many floors the whole building has. Must be at least the flat's floor.")
 
-    st.button("Reset", icon=":material/restart_alt:", on_click=reset_inputs, key="pp_reset")
+    st.button("Reset", icon=":material/restart_alt:", on_click=reset_inputs, key="pp_reset",
+              help="Clear all inputs back to the start values.")
     # same amber as "Reset filters" on the recommendations page
     st.html(
         "<style>"
@@ -141,6 +162,9 @@ rate = price * 1e7 / area
 local_rate = market_rate(rows)
 diff = (rate / local_rate - 1) * 100
 
+same_bhk = (rows["bed"] == bed).all()
+similar = f"{len(rows)} similar {bed} BHK flats" if same_bhk else f"{len(rows)} flats (few {bed} BHK ones)"
+
 st.subheader(f"{bed} BHK · {area:,} sqft in {title(location)}, {title(city)}")
 with st.container(horizontal=True):
     st.metric("Estimated price", f"₹{price:.2f} Cr", border=True, icon=":material/sell:")
@@ -150,11 +174,15 @@ with st.container(horizontal=True):
     st.metric(
         "₹ per sqft", f"₹{rate:,.0f}", delta=compare_text(diff),
         delta_color="off", delta_arrow="off", border=True, icon=":material/square_foot:",
-        help=f"Flats listed in {title(location)} usually ask about ₹{local_rate:,.0f} per sqft.",
+        help=(
+            f"**₹{rate:,.0f} per sqft** = estimated price ÷ {area:,} sqft.\n\n"
+            f"The {similar} listed in {title(location)} usually ask **₹{local_rate:,.0f} per sqft** "
+            f"(the middle value of their asking prices).\n\n"
+            f"So this estimate is **{compare_text(diff)}**. "
+            "Bigger flats usually cost less per sqft, smaller flats more."
+        ),
     )
 
-same_bhk = (rows["bed"] == bed).all()
-similar = f"{len(rows)} similar {bed} BHK flats" if same_bhk else f"{len(rows)} flats (few {bed} BHK ones)"
 st.caption(f"Compared with {similar} listed for sale in {title(location)}.")
 
 with st.expander("How do we estimate this?"):

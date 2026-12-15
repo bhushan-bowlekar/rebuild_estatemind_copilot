@@ -168,7 +168,7 @@ def market_rate(rows: pd.DataFrame) -> float:
 
 
 def compare_text(diff: float) -> str:
-    """Price per sqft vs the location in words: 12.3 -> '12% above flats here'."""
+    """Price per sqft vs the location in words: 12.3 -> '12% dearer per sqft than usual here'."""
     if round(diff) == 0:
-        return "same as flats here"
-    return f"{abs(diff):.0f}% {'above' if diff > 0 else 'below'} flats here"
+        return "about the usual rate here"
+    return f"{abs(diff):.0f}% {'dearer' if diff > 0 else 'cheaper'} per sqft than usual here"

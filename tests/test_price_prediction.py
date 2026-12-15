@@ -119,19 +119,28 @@ def test_page_shows_estimate_and_updates():
     first = cr(metric(at, "Estimated price").value)
     assert first > 0 and {m.label for m in at.metric} >= {"Likely range", "₹ per sqft"}
 
-    at.number_input(key="pp_area").set_value(1300).run()
+    number_input(at, "Carpet area").set_value(1300).run()
     assert cr(metric(at, "Estimated price").value) > first
 
 
 def test_changing_city_keeps_a_valid_location():
     at = AppTest.from_file(PAGE, default_timeout=120).run()
-    at.selectbox(key="pp_city").set_value("palghar").run()
+    selectbox(at, "City").set_value("palghar").run()
     assert not at.exception, at.exception
     assert "Palghar" in at.subheader[0].value
 
 
 def number_input(at, label):
-    return next(n for n in at.number_input if n.label == label)
+    """Inputs are found by label: their keys change on every Reset."""
+    return next(n for n in at.number_input if n.label.startswith(label))
+
+
+def selectbox(at, label):
+    return next(s for s in at.selectbox if s.label == label)
+
+
+def segmented(at, label):
+    return next(s for s in at.get("button_group") if s.label == label)
 
 
 def test_details_are_prefilled_so_plus_minus_work():
@@ -148,20 +157,32 @@ def test_floor_above_total_floors_warns():
     assert not at.metric
 
 
-def test_reset_restores_defaults():
+def test_reset_restores_everything():
     at = AppTest.from_file(PAGE, default_timeout=120).run()
     default_price = metric(at, "Estimated price").value
-    at.selectbox(key="pp_city").set_value("thane").run()
-    at.number_input(key="pp_area").set_value(1200).run()
-    number_input(at, "Floor").set_value(3).run()
+    default_details = [n.value for n in at.number_input]
+    selectbox(at, "Location").set_value("agar bazar").run()
+    segmented(at, "BHK").set_value(1).run()
+    segmented(at, "Furnishing").set_value("furnished").run()
+    number_input(at, "Carpet area").set_value(5623).run()
+    number_input(at, "Floor").set_value(24).run()
 
     next(b for b in at.button if b.label == "Reset").click().run()
-    assert at.selectbox(key="pp_city").value == "mumbai"
-    assert at.number_input(key="pp_area").value == 650
+    assert selectbox(at, "City").value == "mumbai"
+    assert selectbox(at, "Location").value == "mulund west"
+    assert segmented(at, "BHK").value == 2 and segmented(at, "Furnishing").value == "unfurnished"
+    assert [n.value for n in at.number_input] == default_details
     assert metric(at, "Estimated price").value == default_price
 
 
 def test_compare_text():
-    assert compare_text(12.4) == "12% above flats here"
-    assert compare_text(-7.6) == "8% below flats here"
-    assert compare_text(0.3) == "same as flats here"
+    assert compare_text(12.4) == "12% dearer per sqft than usual here"
+    assert compare_text(-7.6) == "8% cheaper per sqft than usual here"
+    assert compare_text(0.3) == "about the usual rate here"
+
+
+def test_detail_labels_show_allowed_range():
+    at = AppTest.from_file(PAGE, default_timeout=120).run()
+    labels = [n.label for n in at.number_input]
+    assert "Bathrooms (1–10)" in labels and "Floor (0–100)" in labels and "Total floors (1–100)" in labels
+    assert "ground floor" in number_input(at, "Floor").help
