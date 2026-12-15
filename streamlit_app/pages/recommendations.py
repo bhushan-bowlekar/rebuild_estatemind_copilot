@@ -4,13 +4,13 @@
 #
 # Plain content-based recommendations (no LLM / Copilot code):
 #   1. Pick filters in the sidebar (dropdowns only show values that still match).
-#   2. One matching property is the "input" (random, or a property id you type).
+#   2. One random matching property is the "input" ("Your pick").
 #   3. The pick + the most similar properties are shown in ONE table (one row
 #      per flat, sortable), with match %, price vs the pick and an Add/Remove
 #      button. Exact repeats (same project + price + area + BHK) are hidden, so
 #      the list is not 10 copies of the same flat.
 #   4. "Add" puts up to 4 flats in a tray -> side-by-side table with an
-#      estimated monthly rent, best-value notes and a map (helpers in
+#      estimated monthly rent, winner cards (cells highlighted) and a map (helpers in
 #      streamlit_app/compare.py).
 #
 # Uses the files built by the DVC stage "recommender_build" (no refitting here)
@@ -35,6 +35,7 @@ from src.recommender.content_based_filtering import (  # noqa: E402
 from streamlit_app.compare import (  # noqa: E402
     TRAY_MAX,
     best_in_tray,
+    drop_repeats,
     comparison_table,
     map_points,
     results_table,
@@ -56,8 +57,7 @@ FILTERS = [
     ("builder", "Builder"),
 ]
 ANY = "Any"
-# Rows with the same values here are the same flat listed more than once.
-REPEAT_KEYS = ["project_name", "price", "area", "bed"]
+WIN_CELL = "background-color: rgba(34, 197, 94, 0.28); font-weight: 600"
 POOL_FACTOR = 10  # ask the recommender for k * 10, then drop repeats and keep k
 
 
@@ -121,13 +121,6 @@ def show_value(col, value):
 # =============================
 # DISPLAY
 # =============================
-def drop_repeats(input_df: pd.DataFrame, similar: pd.DataFrame, k: int) -> pd.DataFrame:
-    """Hide listings identical to the selected property or to a higher-ranked result."""
-    both = pd.concat([input_df[REPEAT_KEYS], similar[REPEAT_KEYS]], ignore_index=True)
-    is_repeat = both.duplicated().to_numpy()[1:]  # row 0 is the input itself
-    return similar[~is_repeat].head(k)
-
-
 def toggle_clicked_result(row_ids: list):
     """Compare-column click in the results table: add / remove that row's flat."""
     click = st.session_state.get("result_compare")  # .row = row in the results table
@@ -194,7 +187,16 @@ with st.sidebar:
         if st.session_state.get(col, ANY) not in opts:  # value no longer valid after another filter changed
             st.session_state[col] = ANY
         st.selectbox(label, opts, key=col, format_func=lambda v, c=col: show_value(c, v))
-    st.button("Reset filters", on_click=reset_filters, width="stretch")
+    st.button("Reset filters", on_click=reset_filters, width="stretch",
+              icon=":material/restart_alt:", key="reset_filters")
+    # amber so it stands apart from the red "Find similar properties" button;
+    # white on #b45309 is readable in light and dark mode
+    st.html(
+        "<style>"
+        ".st-key-reset_filters button {background:#b45309; border-color:#b45309; color:#fff;}"
+        ".st-key-reset_filters button:hover {background:#92400e; border-color:#92400e; color:#fff;}"
+        "</style>"
+    )
 
     st.header("Options")
     mode_label = st.radio(
@@ -203,7 +205,6 @@ with st.sidebar:
         help="'All properties' can return similar homes outside your filters.",
     )
     k = st.slider("Number of recommendations", 5, 20, 10)
-    input_id = st.text_input("Property id (optional)", placeholder="e.g. cardid72854713").strip() or None
 
 filters = current_filters()
 matches = filter_data(df, filters)
@@ -214,7 +215,7 @@ if st.button("Find similar properties", type="primary", icon=":material/search:"
     result = recommend_with_constraints(
         df, X, filters,
         mode="dynamic" if search_all else "static",
-        k=k * POOL_FACTOR, input_id=input_id,
+        k=k * POOL_FACTOR,
     )
     if result is not None:
         result["similar"] = drop_repeats(result["input"], result["similar"], k)
@@ -226,7 +227,7 @@ if st.button("Find similar properties", type="primary", icon=":material/search:"
 if st.session_state.get("result_ready"):
     result = st.session_state.get("result")
     if result is None:
-        st.warning("No property matches these filters" + (f" with id '{input_id}'." if input_id else "."))
+        st.warning("No property matches these filters. Loosen a filter or click **Reset filters**.")
     else:
         n_similar = len(result["similar"])
         if result["search_all"]:
@@ -261,10 +262,15 @@ if st.session_state["tray"]:
         st.info("Add at least one more property to compare side by side.")
 
     table = comparison_table(rows)
-    notes = best_in_tray(table)
+    winners = best_in_tray(table)
     table["Remove"] = ":material/close: Remove"
+    # colour the winning cells, so the table itself shows who wins what
+    win_cells = {(w["row"], w["column"]) for w in winners}
+    styled = table.style.apply(
+        lambda col: [WIN_CELL if (i, col.name) in win_cells else "" for i in col.index]
+    )
     st.dataframe(
-        table,
+        styled,
         hide_index=True,
         column_config={
             "#": st.column_config.NumberColumn(width="small", pinned=True),
@@ -282,8 +288,14 @@ if st.session_state["tray"]:
         },
         alt="Side-by-side comparison of the properties in the compare tray",
     )
-    if notes:
-        st.success(" · ".join(notes), title="Best in this comparison", icon=":material/emoji_events:")
+    if winners:
+        st.markdown(":material/emoji_events: **Who wins what** :gray[— also highlighted green in the table]")
+        with st.container(horizontal=True):
+            for w in winners:
+                st.metric(
+                    w["title"], w["value"], delta=w["winner"],
+                    delta_color="green", delta_arrow="off", icon=w["icon"], border=True,
+                )
     st.caption(
         "Rent estimate = locality rent per sqft (from the listing site) × area. "
         "Empty when the locality has no rent data."

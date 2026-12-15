@@ -14,7 +14,10 @@ import pandas as pd
 import pytest
 from streamlit.testing.v1 import AppTest
 
+from src.recommender.content_based_filtering import load_recommender, recommend_with_constraints
 from streamlit_app.compare import (
+    REPEAT_KEYS,
+    drop_repeats,
     ADD_LABEL,
     REMOVE_LABEL,
     TRAY_MAX,
@@ -84,22 +87,19 @@ def test_search_all_marks_rows_outside_filters(page):
     assert "In filters" in results(page).columns
 
 
-def test_no_exact_repeats_in_results(page):
+def test_no_exact_repeats_in_results():
     # Dosti West County 2 BHK: listed many times in the data -> without
     # drop_repeats the top 10 were 10 copies of the same flat
-    page.text_input[0].set_value("cardid73068997").run()
-    find_button(page, "Find similar properties").click().run()
-    table = results(page)
-    assert len(table) == 11
-    assert not table.duplicated(["Property", "Price", "Area", "BHK"]).any(), "the same flat is shown twice"
+    df, X = load_recommender()
+    result = recommend_with_constraints(df, X, {}, k=100, input_id="cardid73068997")
+    similar = drop_repeats(result["input"], result["similar"], 10)
+    assert len(similar) == 10
+    both = pd.concat([result["input"], similar])
+    assert not both.duplicated(REPEAT_KEYS).any(), "the same flat is shown twice"
 
 
-def test_unknown_property_id_shows_warning(page):
-    page.text_input[0].set_value("cardid_does_not_exist").run()
-    find_button(page, "Find similar properties").click().run()
-
-    assert not page.exception, page.exception
-    assert page.warning and "No property matches" in page.warning[0].value
+def test_no_property_id_box(page):
+    assert not page.text_input, "property id input was removed"
 
 
 def test_reset_clears_filters_and_results(page):
@@ -155,7 +155,11 @@ def test_best_in_tray_names_the_winners():
     table = pd.DataFrame({"#": [1, 2], "Property": ["A", "B"], "Price": [2.0, 1.5],
                           "Price per sqft": [20000, 25000], "Area": [1000, 600],
                           "Rent from": [np.nan, np.nan]})
-    assert best_in_tray(table) == ["Lowest price: #2 B", "Lowest price per sqft: #1 A", "Biggest area: #1 A"]
+    winners = best_in_tray(table)
+    assert [(w["title"], w["winner"]) for w in winners] == [
+        ("Lowest price", "#2 B"), ("Best value (₹/sqft)", "#1 A"), ("Biggest home", "#1 A"),
+    ]  # no rent data -> no rent winner
+    assert winners[0]["value"] == "₹1.50 Cr" and (winners[0]["row"], winners[0]["column"]) == (1, "Price")
 
 
 def test_results_table_marks_tray_and_price_vs_pick():
@@ -180,7 +184,7 @@ def test_add_two_properties_shows_table_and_map(page):
     table = page.dataframe[1].value
     assert table["#"].tolist() == [1, 2]
     assert {"Rent from", "Rent to", "Price", "Area"} <= set(table.columns)
-    assert page.success, "best-value notes should be shown"
+    assert {m.label for m in page.metric} >= {"Lowest price", "Biggest home"}, "winner cards"
     # random flats: either a map, or the "no coordinates" warning
     no_coords = any("map coordinates" in w.value for w in page.warning)
     assert page.get("deck_gl_json_chart") or no_coords, "map should be shown"
