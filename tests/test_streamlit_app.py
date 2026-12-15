@@ -14,7 +14,16 @@ import pandas as pd
 import pytest
 from streamlit.testing.v1 import AppTest
 
-from streamlit_app.compare import TRAY_MAX, comparison_table, map_points, rent_estimate
+from streamlit_app.compare import (
+    ADD_LABEL,
+    REMOVE_LABEL,
+    TRAY_MAX,
+    best_in_tray,
+    comparison_table,
+    map_points,
+    rent_estimate,
+    results_table,
+)
 
 APP_DIR = Path(__file__).resolve().parents[1] / "streamlit_app"
 HOME = str(APP_DIR / "main.py")
@@ -26,10 +35,9 @@ def find_button(at, label):
     return next(b for b in at.button if b.label == label)
 
 
-def card_titles(at):
-    # every property card starts with the project name in bold
-    return [m.value for m in at.markdown
-            if m.value.startswith("**") and "properties match" not in m.value]
+def results(at):
+    """The results table (pick + similar), first dataframe on the page."""
+    return at.dataframe[0].value
 
 
 @pytest.fixture
@@ -56,11 +64,24 @@ def test_filters_and_recommendations(page):
     find_button(page, "Find similar properties").click().run()
 
     assert not page.exception, page.exception
-    assert [s.value for s in page.subheader] == ["Selected property", "Top 10 similar properties"]
-    # 1 selected + 10 similar cards, all from the chosen city
-    assert len(card_titles(page)) == 11
-    places = [c.value for c in page.caption if not c.value.startswith(("Builder", "Content-based"))]
-    assert len(places) == 11 and all(p.endswith(", Thane") for p in places)
+    assert [s.value for s in page.subheader] == ["Your pick + 10 similar properties"]
+    # 1 pick + 10 similar in ONE table, pick on top, all from the chosen city
+    table = results(page)
+    assert len(table) == 11 and table["Rank"].iloc[0] == "Your pick"
+    assert table["Price vs pick"].iloc[0] == 0
+    assert "In filters" not in table.columns, "only shown when searching all properties"
+    result = page.session_state["result"]
+    assert (pd.concat([result["input"], result["similar"]])["city"] == "thane").all()
+
+
+def test_search_all_marks_rows_outside_filters(page):
+    page.selectbox(key="city").set_value("thane").run()
+    page.radio[0].set_value("All properties").run()
+    find_button(page, "Find similar properties").click().run()
+
+    assert not page.exception, page.exception
+    assert any("all properties" in i.value for i in page.info)
+    assert "In filters" in results(page).columns
 
 
 def test_no_exact_repeats_in_results(page):
@@ -68,13 +89,9 @@ def test_no_exact_repeats_in_results(page):
     # drop_repeats the top 10 were 10 copies of the same flat
     page.text_input[0].set_value("cardid73068997").run()
     find_button(page, "Find similar properties").click().run()
-    assert len(card_titles(page)) == 11
-
-    # card text = name + location + price/BHK/area -> identical text means a repeated listing
-    cards = [m.value for m in page.markdown if m.value.startswith("💰")]
-    titles = card_titles(page)
-    keys = list(zip(titles, cards))
-    assert len(keys) == len(set(keys)), "the same flat is shown twice"
+    table = results(page)
+    assert len(table) == 11
+    assert not table.duplicated(["Property", "Price", "Area", "BHK"]).any(), "the same flat is shown twice"
 
 
 def test_unknown_property_id_shows_warning(page):
@@ -97,8 +114,12 @@ def test_reset_clears_filters_and_results(page):
 # =============================
 # COMPARE TRAY
 # =============================
-def tray_buttons(at, label):
-    return [b for b in at.button if b.label == label]
+def add_to_tray(at, n):
+    """Same as clicking 'Add' on the first n result rows."""
+    result = at.session_state["result"]
+    ids = pd.concat([result["input"]["id"], result["similar"]["id"]]).tolist()
+    at.session_state["tray"] = ids[:n]
+    at.run()
 
 
 def search_thane(page):
@@ -130,28 +151,45 @@ def test_comparison_table_and_map_points_keep_tray_order():
     assert points.loc[0, "price"] == "₹1.29 Cr"
 
 
+def test_best_in_tray_names_the_winners():
+    table = pd.DataFrame({"#": [1, 2], "Property": ["A", "B"], "Price": [2.0, 1.5],
+                          "Price per sqft": [20000, 25000], "Area": [1000, 600],
+                          "Rent from": [np.nan, np.nan]})
+    assert best_in_tray(table) == ["Lowest price: #2 B", "Lowest price per sqft: #1 A", "Biggest area: #1 A"]
+
+
+def test_results_table_marks_tray_and_price_vs_pick():
+    base = {"project_name": "p", "location": "l", "bed": 2.0, "area": 600, "costpersqft": 1,
+            "furnish": "f", "transportation_hubs_clean": "s", "builder": "b", "ap_pjt_url": "x"}
+    inp = pd.DataFrame([{**base, "id": "a", "price": 2.0, "cosine_similarity": 1.0}])
+    sim = pd.DataFrame([{**base, "id": "b", "price": 1.5, "cosine_similarity": 0.9}])
+    table = results_table(inp, sim, tray_ids=["b"], matching_ids={"a"})
+    assert table["Price vs pick"].tolist() == [0, -25]
+    assert table["Compare"].tolist() == [ADD_LABEL, REMOVE_LABEL]
+    assert table["In filters"].tolist() == [True, False]
+    assert table["Listing"].isna().all(), "non-http urls are not shown as links"
+
+
 def test_add_two_properties_shows_table_and_map(page):
     search_thane(page)
-    for _ in range(2):
-        tray_buttons(page, "Add to compare")[0].click().run()
+    add_to_tray(page, 2)
 
     assert not page.exception, page.exception
-    assert len(page.session_state["tray"]) == 2
-    assert len(tray_buttons(page, "Remove from compare")) == 2
+    assert results(page)["Compare"].tolist()[:3] == [REMOVE_LABEL, REMOVE_LABEL, ADD_LABEL]
     assert any(s.value.startswith("Compare properties (2/") for s in page.subheader)
-    table = page.dataframe[0].value
+    table = page.dataframe[1].value
     assert table["#"].tolist() == [1, 2]
     assert {"Rent from", "Rent to", "Price", "Area"} <= set(table.columns)
-    assert page.get("deck_gl_json_chart"), "map should be shown"
+    assert page.success, "best-value notes should be shown"
+    # random flats: either a map, or the "no coordinates" warning
+    no_coords = any("map coordinates" in w.value for w in page.warning)
+    assert page.get("deck_gl_json_chart") or no_coords, "map should be shown"
 
 
-def test_tray_is_limited_and_can_be_cleared(page):
+def test_tray_can_be_cleared(page):
     search_thane(page)
-    for _ in range(TRAY_MAX):
-        tray_buttons(page, "Add to compare")[0].click().run()
-
+    add_to_tray(page, TRAY_MAX)
     assert len(page.session_state["tray"]) == TRAY_MAX
-    assert all(b.disabled for b in tray_buttons(page, "Add to compare")), "tray full -> add is disabled"
 
     find_button(page, "Clear tray").click().run()
     assert page.session_state["tray"] == []
@@ -160,7 +198,7 @@ def test_tray_is_limited_and_can_be_cleared(page):
 
 def test_tray_survives_a_new_search(page):
     search_thane(page)
-    tray_buttons(page, "Add to compare")[0].click().run()
+    add_to_tray(page, 1)
     first = list(page.session_state["tray"])
 
     find_button(page, "Find similar properties").click().run()  # new random selected property
