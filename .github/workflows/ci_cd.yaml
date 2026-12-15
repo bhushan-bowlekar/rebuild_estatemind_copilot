@@ -59,6 +59,12 @@ jobs:
       - name: Test Recommender
         run: pytest tests/test_recommender.py -v
 
+      # POST /recommend (router only, so the price model is not loaded)
+      - name: Test Recommend API
+        run: |
+          pip install fastapi==0.166.0 httpx==0.29.0
+          pytest tests/test_recommend_api.py -v
+
       # Runs the Streamlit pages headless (AppTest): filters, button, no errors
       - name: Test Streamlit App
         run: |
@@ -99,6 +105,15 @@ jobs:
         with:
           name: model-metadata
           path: cache                      # -> cache/run_information.json
+
+      # /recommend reads these 2 files from the image, so they always match this commit
+      - name: DVC Pull (recommender files for the image)
+        run: |
+          pip install dvc
+          dvc remote modify origin --local auth basic
+          dvc remote modify origin --local user bowlekarbhushan88
+          dvc remote modify origin --local password ${{ secrets.DAGSHUB_TOKEN }}
+          dvc pull data/cleaned/final_cleaned_rec_data.csv cache/recommender/features.npz
 
       # ---------- Docker image -> GitHub Container Registry (instead of AWS ECR) ----------
       # The image holds no secrets: the DagsHub token is passed at "docker run" time.

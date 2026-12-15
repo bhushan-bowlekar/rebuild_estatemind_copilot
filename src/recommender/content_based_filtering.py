@@ -129,9 +129,12 @@ def train(df: pd.DataFrame):
 # =====================================================
 # SAVE / LOAD
 # =====================================================
-def load_rec_data(path: Path = REC_DATA_PATH) -> pd.DataFrame:
-    """Cleaned recommender data with a 0..n-1 index (row i of the data = row i of the feature matrix)."""
-    return pd.read_csv(path, low_memory=False).reset_index(drop=True)
+def load_rec_data(path: Path = REC_DATA_PATH, columns: list = None) -> pd.DataFrame:
+    """
+    Cleaned recommender data with a 0..n-1 index (row i of the data = row i of the feature matrix).
+    columns: load only these (the API needs ~20 of 64 columns: ~13 MB instead of ~200 MB of RAM).
+    """
+    return pd.read_csv(path, usecols=columns, low_memory=False).reset_index(drop=True)
 
 
 def save_artifacts(pipe: Pipeline, X, artifacts_dir: Path = ARTIFACTS_DIR) -> None:
@@ -140,9 +143,10 @@ def save_artifacts(pipe: Pipeline, X, artifacts_dir: Path = ARTIFACTS_DIR) -> No
     sparse.save_npz(artifacts_dir / "features.npz", sparse.csr_matrix(X))
 
 
-def load_recommender(data_path: Path = REC_DATA_PATH, artifacts_dir: Path = ARTIFACTS_DIR):
+def load_recommender(data_path: Path = REC_DATA_PATH, artifacts_dir: Path = ARTIFACTS_DIR,
+                     columns: list = None):
     """Load (data, feature matrix) built by the DVC stage, so apps don't refit at startup."""
-    df = load_rec_data(data_path)
+    df = load_rec_data(data_path, columns)
     X = sparse.load_npz(artifacts_dir / "features.npz")
     if X.shape[0] != len(df):
         raise ValueError(
@@ -226,6 +230,20 @@ def recommend_with_constraints(df: pd.DataFrame, X, filters: dict, mode: str = "
 
     logger.info(f"Recommendation | input id: {inp['id'].iloc[0]} | matches: {len(temp)} | returned: {len(sim_df)}")
     return {"input": inp, "similar": sim_df}
+
+
+# =====================================================
+# REPEATED LISTINGS
+# =====================================================
+# Rows with the same values here are the same flat listed more than once.
+REPEAT_KEYS = ["project_name", "price", "area", "bed"]
+
+
+def drop_repeats(input_df: pd.DataFrame, similar: pd.DataFrame, k: int) -> pd.DataFrame:
+    """Hide listings identical to the input property or to a higher-ranked result; keep the top k."""
+    both = pd.concat([input_df[REPEAT_KEYS], similar[REPEAT_KEYS]], ignore_index=True)
+    is_repeat = both.duplicated().to_numpy()[1:]  # row 0 is the input itself
+    return similar[~is_repeat].head(k)
 
 
 # =====================================================

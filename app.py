@@ -16,7 +16,8 @@
 # 10. Generates price predictions and converts log-transformed predictions back to the original price scale.
 # 11. Returns the predicted property price (in Cr) along with model metadata.
 # 12. Handles invalid property inputs and prediction errors using HTTP responses.
-# 13. Starts the FastAPI server using Uvicorn to serve predictions through API endpoints.
+# 13. Adds POST /recommend (similar properties) from src/recommender/api.py.
+# 14. Starts the FastAPI server using Uvicorn to serve predictions through API endpoints.
 
 # ===============================
 
@@ -43,6 +44,7 @@ import traceback
 
 from src.data.data_cleaning import InvalidPropertyError, perform_property_data_cleaning
 from src.models.model_config import TE_COLS, apply_te as apply_saved_te
+from src.recommender import api as recommender_api
 
 from sklearn import set_config
 set_config(transform_output="pandas")
@@ -597,6 +599,10 @@ class Data(BaseModel):
 # FASTAPI APP
 # =====================================================
 app = FastAPI()
+
+# POST /recommend (similar properties); loads the recommender data once here
+recommender_api.load()
+app.include_router(recommender_api.router)
 
 
 @app.get("/")

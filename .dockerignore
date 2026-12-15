@@ -1,5 +1,5 @@
 # Keep the Docker build context small: the Dockerfile copies only app.py,
-# params.yaml, src/ and cache/run_information.json.
+# params.yaml, src/, cache/run_information.json and the 2 recommender files.
 
 # virtual env / git / tooling
 myenv/
@@ -13,7 +13,10 @@ __pycache__/
 .pytest_cache/
 
 # data, notebooks, docs, reports
-data/
+data/*
+!data/cleaned/
+data/cleaned/*
+!data/cleaned/final_cleaned_rec_data.csv
 notebooks/
 docs/
 references/
@@ -25,6 +28,7 @@ cache/artifacts_auto/
 cache/evaluation/
 cache/model_registry/
 cache/predictions/
+cache/recommender/pipeline.joblib
 
 # secrets
 .env

@@ -12,6 +12,9 @@
 
 import pandas as pd
 
+# shared with the API (app.py /recommend)
+from src.recommender.content_based_filtering import REPEAT_KEYS, drop_repeats  # noqa: F401
+
 TRAY_MAX = 4
 
 
@@ -129,15 +132,7 @@ def best_in_tray(table: pd.DataFrame) -> list:
     return winners
 
 
-# Rows with the same values here are the same flat listed more than once.
-REPEAT_KEYS = ["project_name", "price", "area", "bed"]
 
-
-def drop_repeats(input_df: pd.DataFrame, similar: pd.DataFrame, k: int) -> pd.DataFrame:
-    """Hide listings identical to the selected property or to a higher-ranked result."""
-    both = pd.concat([input_df[REPEAT_KEYS], similar[REPEAT_KEYS]], ignore_index=True)
-    is_repeat = both.duplicated().to_numpy()[1:]  # row 0 is the input itself
-    return similar[~is_repeat].head(k)
 
 
 def map_points(rows: pd.DataFrame) -> pd.DataFrame:
