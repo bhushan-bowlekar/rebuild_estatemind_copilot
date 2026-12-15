@@ -5,11 +5,13 @@
 # Plain content-based recommendations (no LLM / Copilot code):
 #   1. Pick filters in the sidebar (dropdowns only show values that still match).
 #   2. One matching property is the "input" (random, or a property id you type).
-#   3. The most similar properties are shown with their similarity score.
-#      Exact repeats (same project + price + area + BHK) are hidden, so the
-#      list is not 10 copies of the same flat.
-#   4. "Add to compare" puts up to 4 flats in a tray -> side-by-side table with
-#      an estimated monthly rent, and a map (helpers in streamlit_app/compare.py).
+#   3. The pick + the most similar properties are shown in ONE table (one row
+#      per flat, sortable), with match %, price vs the pick and an Add/Remove
+#      button. Exact repeats (same project + price + area + BHK) are hidden, so
+#      the list is not 10 copies of the same flat.
+#   4. "Add" puts up to 4 flats in a tray -> side-by-side table with an
+#      estimated monthly rent, best-value notes and a map (helpers in
+#      streamlit_app/compare.py).
 #
 # Uses the files built by the DVC stage "recommender_build" (no refitting here)
 # and the same filter_data / recommend_with_constraints as tests/test_recommender.py.
@@ -30,7 +32,14 @@ from src.recommender.content_based_filtering import (  # noqa: E402
     load_recommender,
     recommend_with_constraints,
 )
-from streamlit_app.compare import TRAY_MAX, comparison_table, map_points, tray_rows  # noqa: E402
+from streamlit_app.compare import (  # noqa: E402
+    TRAY_MAX,
+    best_in_tray,
+    comparison_table,
+    map_points,
+    results_table,
+    tray_rows,
+)
 from streamlit_app.data_setup import ensure_recommender_files  # noqa: E402
 
 st.set_page_config(page_title="Recommendations | EstateMind", page_icon="🔎", layout="wide")
@@ -119,39 +128,55 @@ def drop_repeats(input_df: pd.DataFrame, similar: pd.DataFrame, k: int) -> pd.Da
     return similar[~is_repeat].head(k)
 
 
-def text(value, fmt="{}"):
-    return fmt.format(value) if pd.notna(value) else "—"
+def toggle_clicked_result(row_ids: list):
+    """Compare-column click in the results table: add / remove that row's flat."""
+    click = st.session_state.get("result_compare")  # .row = row in the results table
+    if click is None or click.row >= len(row_ids):
+        return
+    prop_id = row_ids[click.row]
+    if prop_id not in st.session_state["tray"] and len(st.session_state["tray"]) >= TRAY_MAX:
+        st.toast(f"The compare tray holds up to {TRAY_MAX} properties. Remove one first.",
+                 icon=":material/info:")
+        return
+    toggle_tray(prop_id)
 
 
-def property_card(row: pd.Series, show_similarity: bool = True):
-    with st.container(border=True):
-        title = row.get("project_name") if pd.notna(row.get("project_name")) else row.get("location")
-        st.markdown(f"**{str(title).title()}**")
-        st.caption(f"{str(row.get('location', '')).title()}, {str(row.get('city', '')).title()}")
-        st.markdown(
-            f"💰 **₹{text(row.get('price'), '{:.2f}')} Cr** &nbsp;·&nbsp; "
-            f"🛏 {text(row.get('bed'), '{:.0f}')} BHK &nbsp;·&nbsp; "
-            f"📐 {text(row.get('area'), '{:.0f}')} sqft"
-        )
-        st.caption(
-            f"Builder: {text(row.get('builder')).title()} · Furnishing: {text(row.get('furnish')).title()}"
-            f" · Station: {text(row.get('transportation_hubs_clean')).title()}"
-        )
-        if show_similarity:
-            st.progress(float(row["cosine_similarity"]), text=f"Similarity {row['cosine_similarity']:.3f}")
-        with st.container(horizontal=True):
-            if isinstance(row.get("ap_pjt_url"), str) and row["ap_pjt_url"].startswith("http"):
-                st.link_button("View listing", row["ap_pjt_url"], icon=":material/open_in_new:")
-            in_tray = row["id"] in st.session_state["tray"]
-            tray_full = len(st.session_state["tray"]) >= TRAY_MAX
-            st.button(
-                "Remove from compare" if in_tray else "Add to compare",
-                key=f"tray_{row['id']}",
-                icon=":material/remove:" if in_tray else ":material/add:",
-                on_click=toggle_tray, args=(row["id"],),
-                disabled=tray_full and not in_tray,
-                help=f"The compare tray holds up to {TRAY_MAX} properties." if tray_full and not in_tray else None,
-            )
+def show_results(result: dict, matching_ids):
+    """Selected property + similar ones in ONE table: easy to scan and compare row by row."""
+    input_df, similar = result["input"], result["similar"]
+    table = results_table(input_df, similar, st.session_state["tray"], matching_ids)
+    row_ids = pd.concat([input_df["id"], similar["id"]]).tolist()
+
+    st.subheader(f"Your pick + {len(similar)} similar properties")
+    st.dataframe(
+        table,
+        hide_index=True,
+        column_config={
+            "Rank": st.column_config.TextColumn(pinned=True, width="small"),
+            "Property": st.column_config.TextColumn(pinned=True),
+            "Price": st.column_config.NumberColumn("Price (₹ Cr)", format="%.2f"),
+            "Price vs pick": st.column_config.NumberColumn(
+                "vs pick", format="%+.0f%%",
+                help="Price difference from your pick: negative = cheaper.",
+            ),
+            "BHK": st.column_config.NumberColumn(format="%d"),
+            "Area": st.column_config.NumberColumn("Area (sqft)", format="%d"),
+            "Price per sqft": st.column_config.NumberColumn("₹ per sqft", format="localized"),
+            "Match": st.column_config.ProgressColumn(
+                min_value=0, max_value=1, format="percent",
+                help="Cosine similarity to your pick (100% = identical features).",
+            ),
+            "In filters": st.column_config.CheckboxColumn(
+                help="Does this property match your sidebar filters?"
+            ),
+            "Listing": st.column_config.LinkColumn(display_text="Open"),
+            "Compare": st.column_config.ButtonColumn(
+                f"Compare (max {TRAY_MAX})", pinned=True,
+                on_click=toggle_clicked_result, args=(row_ids,), key="result_compare",
+            ),
+        },
+        alt="Selected property and the most similar properties, one row each",
+    )
 
 
 # =============================
@@ -182,16 +207,19 @@ with st.sidebar:
 
 filters = current_filters()
 matches = filter_data(df, filters)
-st.write(f"**{len(matches):,}** properties match your filters.")
+search_all = not mode_label.startswith("Only")
+st.markdown(f"**{len(matches):,}** properties match your filters.")
 
-if st.button("Find similar properties", type="primary"):
+if st.button("Find similar properties", type="primary", icon=":material/search:"):
     result = recommend_with_constraints(
         df, X, filters,
-        mode="static" if mode_label.startswith("Only") else "dynamic",
+        mode="dynamic" if search_all else "static",
         k=k * POOL_FACTOR, input_id=input_id,
     )
     if result is not None:
         result["similar"] = drop_repeats(result["input"], result["similar"], k)
+        result["search_all"] = search_all
+        result["n_matches"] = len(matches)
     st.session_state["result"] = result
     st.session_state["result_ready"] = True
 
@@ -200,18 +228,23 @@ if st.session_state.get("result_ready"):
     if result is None:
         st.warning("No property matches these filters" + (f" with id '{input_id}'." if input_id else "."))
     else:
-        st.subheader("Selected property")
-        c1, _ = st.columns([1, 2])
-        with c1:
-            property_card(result["input"].iloc[0], show_similarity=False)
-
-        similar = result["similar"]
-        st.subheader(f"Top {len(similar)} similar properties")
-        for start in range(0, len(similar), 3):
-            cols = st.columns(3)
-            for col, (_, row) in zip(cols, similar.iloc[start:start + 3].iterrows()):
-                with col:
-                    property_card(row)
+        n_similar = len(result["similar"])
+        if result["search_all"]:
+            # results can come from outside the filters -> say so, and mark each row
+            st.info(
+                f"Searching **all properties**, so these {n_similar} similar homes can be outside "
+                f"your filters (see the **In filters** column). Pick *Only properties matching the "
+                f"filters* in the sidebar to stay inside them.",
+                icon=":material/travel_explore:",
+            )
+        elif n_similar < k:
+            st.info(
+                f"Only {n_similar} other properties match your filters. "
+                f"Loosen a filter or pick *All properties* in the sidebar to see more.",
+                icon=":material/filter_alt:",
+            )
+        show_results(result, set(matches["id"]) if result["search_all"] else None)
+        st.caption("Click a column header to sort · **Add** puts a property in the compare tray below.")
 else:
     st.info("Choose filters in the sidebar, then click **Find similar properties**.")
 
@@ -228,7 +261,8 @@ if st.session_state["tray"]:
         st.info("Add at least one more property to compare side by side.")
 
     table = comparison_table(rows)
-    table["Remove"] = "Remove"
+    notes = best_in_tray(table)
+    table["Remove"] = ":material/close: Remove"
     st.dataframe(
         table,
         hide_index=True,
@@ -248,6 +282,8 @@ if st.session_state["tray"]:
         },
         alt="Side-by-side comparison of the properties in the compare tray",
     )
+    if notes:
+        st.success(" · ".join(notes), title="Best in this comparison", icon=":material/emoji_events:")
     st.caption(
         "Rent estimate = locality rent per sqft (from the listing site) × area. "
         "Empty when the locality has no rent data."

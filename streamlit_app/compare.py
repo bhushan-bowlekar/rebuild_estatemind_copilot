@@ -61,6 +61,63 @@ def comparison_table(rows: pd.DataFrame) -> pd.DataFrame:
     ).reset_index(drop=True)
 
 
+ADD_LABEL = ":material/add: Add"
+REMOVE_LABEL = ":material/remove: Remove"
+
+
+def results_table(input_df: pd.DataFrame, similar: pd.DataFrame, tray_ids: list,
+                  matching_ids=None) -> pd.DataFrame:
+    """
+    Selected property + similar ones, one row each, so they read across like a table.
+    Row 0 is the selected property ("Your pick"); 'Compare' holds the button label.
+    'Price vs pick' = % cheaper (-) or dearer (+) than the selected property.
+    matching_ids: ids that match the filters -> adds an 'In filters' column
+    (only used when searching all properties).
+    """
+    rows = pd.concat([input_df, similar], ignore_index=True)
+    pick_price = float(input_df["price"].iloc[0])
+    name = rows["project_name"].fillna(rows["location"]).astype("string").str.title()
+    table = pd.DataFrame(
+        {
+            "Rank": ["Your pick"] + [str(i) for i in range(1, len(similar) + 1)],
+            "Property": name,
+            "Location": rows["location"].astype("string").str.title(),
+            "Price": rows["price"],
+            "Price vs pick": ((rows["price"] / pick_price - 1) * 100).round(0) if pick_price else None,
+            "BHK": rows["bed"],
+            "Area": rows["area"],
+            "Price per sqft": rows["costpersqft"],
+            "Match": rows["cosine_similarity"].clip(0, 1),
+            "Furnishing": rows["furnish"].astype("string").str.title(),
+            "Nearest station": rows["transportation_hubs_clean"].astype("string").str.title(),
+            "Builder": rows["builder"].astype("string").str.title(),
+            "Listing": rows["ap_pjt_url"].where(rows["ap_pjt_url"].astype("string").str.startswith("http")),
+            "Compare": [REMOVE_LABEL if i in tray_ids else ADD_LABEL for i in rows["id"]],
+        }
+    )
+    if matching_ids is not None:
+        table.insert(table.columns.get_loc("Match") + 1, "In filters", rows["id"].isin(matching_ids))
+    return table
+
+
+def best_in_tray(table: pd.DataFrame) -> list:
+    """Short 'who wins what' notes for the compare table, e.g. 'Lowest price: #2 Primera'."""
+    checks = [
+        ("Lowest price", "Price", "min"),
+        ("Lowest price per sqft", "Price per sqft", "min"),
+        ("Biggest area", "Area", "max"),
+        ("Lowest rent from", "Rent from", "min"),
+    ]
+    notes = []
+    for text, col, how in checks:
+        values = pd.to_numeric(table[col], errors="coerce")
+        if values.notna().sum() < 2:  # nothing to compare
+            continue
+        i = values.idxmin() if how == "min" else values.idxmax()
+        notes.append(f"{text}: #{table.loc[i, '#']} {table.loc[i, 'Property']}")
+    return notes
+
+
 def map_points(rows: pd.DataFrame) -> pd.DataFrame:
     """Flats with coordinates, labelled with the same '#' as the table."""
     table = comparison_table(rows)
