@@ -100,22 +100,44 @@ def results_table(input_df: pd.DataFrame, similar: pd.DataFrame, tray_ids: list,
     return table
 
 
+# (title, column, "min"/"max" wins, how to show the winning value, icon)
+BEST_CHECKS = [
+    ("Lowest price", "Price", "min", lambda v: f"₹{v:.2f} Cr", ":material/sell:"),
+    ("Best value (₹/sqft)", "Price per sqft", "min", lambda v: f"₹{v:,.0f}/sqft", ":material/savings:"),
+    ("Biggest home", "Area", "max", lambda v: f"{v:,.0f} sqft", ":material/square_foot:"),
+    ("Lowest rent", "Rent from", "min", lambda v: f"₹{v:,.0f}/month", ":material/key:"),
+]
+
+
 def best_in_tray(table: pd.DataFrame) -> list:
-    """Short 'who wins what' notes for the compare table, e.g. 'Lowest price: #2 Primera'."""
-    checks = [
-        ("Lowest price", "Price", "min"),
-        ("Lowest price per sqft", "Price per sqft", "min"),
-        ("Biggest area", "Area", "max"),
-        ("Lowest rent from", "Rent from", "min"),
-    ]
-    notes = []
-    for text, col, how in checks:
+    """
+    Who wins what in the compare table, one dict per category:
+    {"title", "value" (formatted), "winner" ('#2 Primera'), "row", "column", "icon"}.
+    A category is skipped when fewer than 2 properties have a value (nothing to compare).
+    """
+    winners = []
+    for title, col, how, fmt, icon in BEST_CHECKS:
         values = pd.to_numeric(table[col], errors="coerce")
-        if values.notna().sum() < 2:  # nothing to compare
+        if values.notna().sum() < 2:
             continue
         i = values.idxmin() if how == "min" else values.idxmax()
-        notes.append(f"{text}: #{table.loc[i, '#']} {table.loc[i, 'Property']}")
-    return notes
+        winners.append({
+            "title": title, "value": fmt(values[i]), "icon": icon,
+            "winner": f"#{table.loc[i, '#']} {table.loc[i, 'Property']}",
+            "row": i, "column": col,
+        })
+    return winners
+
+
+# Rows with the same values here are the same flat listed more than once.
+REPEAT_KEYS = ["project_name", "price", "area", "bed"]
+
+
+def drop_repeats(input_df: pd.DataFrame, similar: pd.DataFrame, k: int) -> pd.DataFrame:
+    """Hide listings identical to the selected property or to a higher-ranked result."""
+    both = pd.concat([input_df[REPEAT_KEYS], similar[REPEAT_KEYS]], ignore_index=True)
+    is_repeat = both.duplicated().to_numpy()[1:]  # row 0 is the input itself
+    return similar[~is_repeat].head(k)
 
 
 def map_points(rows: pd.DataFrame) -> pd.DataFrame:
