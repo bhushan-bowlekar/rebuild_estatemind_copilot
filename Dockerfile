@@ -1,5 +1,5 @@
 # ===============================
-# Dockerfile - Home Price Prediction + Recommend API (app.py)
+# Dockerfile - Home Price Prediction + Estimate + Recommend API (app.py)
 # ===============================
 # The model, preprocessor, cleaner and target encoder are NOT inside the image.
 # app.py downloads them from the DagsHub MLflow registry at startup, so pass
@@ -29,6 +29,10 @@ COPY cache/run_information.json ./cache/run_information.json
 #   dvc pull data/cleaned/final_cleaned_rec_data.csv cache/recommender/features.npz
 COPY data/cleaned/final_cleaned_rec_data.csv ./data/cleaned/final_cleaned_rec_data.csv
 COPY cache/recommender/features.npz ./cache/recommender/features.npz
+# Price estimate for POST /estimate (DVC-tracked, ~4 MB):
+#   dvc pull data/interim/train.csv cache/evaluation/eval_metrics.json
+COPY data/interim/train.csv ./data/interim/train.csv
+COPY cache/evaluation/eval_metrics.json ./cache/evaluation/eval_metrics.json
 
 ENV PYTHONPATH=/app \
     PYTHONUNBUFFERED=1 \

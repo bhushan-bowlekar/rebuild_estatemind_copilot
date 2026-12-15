@@ -17,6 +17,7 @@
 # 11. Returns the predicted property price (in Cr) along with model metadata.
 # 12. Handles invalid property inputs and prediction errors using HTTP responses.
 # 13. Adds POST /recommend (similar properties) from src/recommender/api.py.
+#     and POST /estimate (price from a few details) from src/models/estimate_api.py.
 # 14. Starts the FastAPI server using Uvicorn to serve predictions through API endpoints.
 
 # ===============================
@@ -45,6 +46,7 @@ import traceback
 from src.data.data_cleaning import InvalidPropertyError, perform_property_data_cleaning
 from src.models.model_config import TE_COLS, apply_te as apply_saved_te
 from src.recommender import api as recommender_api
+from src.models import estimate_api
 
 from sklearn import set_config
 set_config(transform_output="pandas")
@@ -239,6 +241,11 @@ model_pipe = Pipeline(steps=[
     ("preprocessor", preprocessor),
     ("model", model)
 ])
+
+
+def predict_one(X: pd.DataFrame) -> float:
+    """Price in Cr for one cleaned row (used by POST /estimate)."""
+    return float(np.expm1(model_pipe.predict(apply_te(X))[0]))
 
 
 # =====================================================
@@ -603,6 +610,10 @@ app = FastAPI()
 # POST /recommend (similar properties); loads the recommender data once here
 recommender_api.load()
 app.include_router(recommender_api.router)
+
+# POST /estimate (price from a few details); same model as /predict
+estimate_api.load(predict_one)
+app.include_router(estimate_api.router)
 
 
 @app.get("/")

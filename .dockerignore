@@ -1,5 +1,6 @@
 # Keep the Docker build context small: the Dockerfile copies only app.py,
-# params.yaml, src/, cache/run_information.json and the 2 recommender files.
+# params.yaml, src/, cache/run_information.json, the 2 recommender files
+# and the 2 estimate files (train.csv, eval_metrics.json).
 
 # virtual env / git / tooling
 myenv/
@@ -17,6 +18,9 @@ data/*
 !data/cleaned/
 data/cleaned/*
 !data/cleaned/final_cleaned_rec_data.csv
+!data/interim/
+data/interim/*
+!data/interim/train.csv
 notebooks/
 docs/
 references/
@@ -25,7 +29,8 @@ models/
 
 # local model artifacts (the API loads them from the MLflow registry)
 cache/artifacts_auto/
-cache/evaluation/
+cache/evaluation/*
+!cache/evaluation/eval_metrics.json
 cache/model_registry/
 cache/predictions/
 cache/recommender/pipeline.joblib
