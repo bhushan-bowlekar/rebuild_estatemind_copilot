@@ -16,7 +16,7 @@
 # 10. Generates price predictions and converts log-transformed predictions back to the original price scale.
 # 11. Returns the predicted property price (in Cr) along with model metadata.
 # 12. Handles invalid property inputs and prediction errors using HTTP responses.
-# 13. Adds POST /recommend (similar properties) from src/recommender/api.py.
+# 13. Adds POST /recommend (similar properties) and POST /flats (listings by id) from src/recommender/api.py,
 #     and POST /estimate (price from a few details) from src/models/estimate_api.py.
 # 14. Starts the FastAPI server using Uvicorn to serve predictions through API endpoints.
 
