@@ -19,6 +19,7 @@ import joblib
 import numpy as np
 import pandas as pd
 import pytest
+import sklearn
 from scipy import sparse
 
 from src.recommender import content_based_filtering as cbf
@@ -60,7 +61,10 @@ def test_saved_pipeline_reproduces_matrix(recommender):
     """pipeline.joblib transforms the data into exactly the saved features.npz."""
     df, X = recommender
     pipe = joblib.load(cbf.PIPELINE_PATH)
-    X_again = sparse.csr_matrix(pipe.transform(df))
+    # app.py and the price tests switch scikit-learn to pandas output globally
+    # (set_config); the recommender's one-hot output is sparse, so use the default here.
+    with sklearn.config_context(transform_output="default"):
+        X_again = sparse.csr_matrix(pipe.transform(df))
     assert X_again.shape == X.shape
     assert abs(X_again - X).max() < 1e-9
 
