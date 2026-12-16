@@ -74,7 +74,7 @@ train = model["train"]
 
 st.title("💰 Price prediction")
 st.caption(
-    f"Random Forest trained on {len(train):,} listings · "
+    f"{model['model_name']} trained on {len(train):,} listings · "
     f"typical error about ±{model['test_mape']:.0f}% on flats it has not seen"
 )
 

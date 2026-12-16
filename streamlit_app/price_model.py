@@ -51,6 +51,9 @@ PRICE_FILES = [
 # =============================
 # LOAD
 # =============================
+MODEL_NAMES = {"RF": "Random Forest", "ET": "Extra Trees", "LGBM": "LightGBM", "XGB": "XGBoost"}
+
+
 def load_price_model() -> dict:
     """Model pipeline (preprocessor + model), TE cleaner/encoder, test metrics and training data."""
     pipe = Pipeline([
@@ -64,6 +67,7 @@ def load_price_model() -> dict:
         "cleaner": joblib.load(ARTIFACTS_DIR / "cleaner_full_for_te.pkl"),
         "te": joblib.load(ARTIFACTS_DIR / "te_full.pkl"),
         "test_mape": metrics["test_metrics"]["MAPE"],  # typical % error on unseen flats
+        "model_name": MODEL_NAMES.get(metrics.get("best_model_name"), "ML model"),
         "train": pd.read_csv(TRAIN_PATH, low_memory=False),
     }
 

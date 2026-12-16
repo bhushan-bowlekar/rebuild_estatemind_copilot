@@ -17,7 +17,7 @@ st.markdown(
 Property tools for Mumbai, Thane, Navi Mumbai and Palghar.
 
 - **Price prediction**: enter city, location, BHK and area and get an estimated
-  price with a likely range (Random Forest model).
+  price with a likely range.
 - **Recommendations**: pick a city, BHK, budget or builder and see a property
   together with the most similar ones, then compare up to 4 side by side.
 
