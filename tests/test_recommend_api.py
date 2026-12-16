@@ -103,3 +103,19 @@ def test_missing_files_return_503(tmp_path):
         assert r.status_code == 503
     finally:
         api.load()  # restore for other tests
+
+
+# ---------- POST /flats ----------
+def test_flats_by_id_keeps_order_and_lists_missing(client):
+    ids = [post(client, city=c, random_state=4).json()["input"]["id"] for c in ("thane", "mumbai")]
+    r = client.post("/flats", json={"ids": [ids[1], "cardid-nope", ids[0], ids[1]]})
+    assert r.status_code == 200
+    body = r.json()
+    assert [f["id"] for f in body["flats"]] == [ids[1], ids[0]]
+    assert body["missing"] == ["cardid-nope"]
+    assert "station" in body["flats"][0] and "transportation_hubs_clean" not in body["flats"][0]
+
+
+def test_flats_limits(client):
+    assert client.post("/flats", json={"ids": []}).status_code == 422
+    assert client.post("/flats", json={"ids": [f"x{i}" for i in range(21)]}).status_code == 422

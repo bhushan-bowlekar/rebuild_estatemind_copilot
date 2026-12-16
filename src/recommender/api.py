@@ -11,6 +11,8 @@
 #    mode="static": only properties that match the filters.
 #    mode="dynamic": all properties (each result says if it is in the filters).
 # 4. Returns 503 if the recommender files are missing, 404 if nothing matches.
+# 5. POST /flats returns listings by id (up to 20), in the order asked; unknown ids
+#    are listed in "missing". Used by the Copilot's market insights page.
 # ===============================
 
 import logging
@@ -125,6 +127,19 @@ def recommend(df: pd.DataFrame, X, req: RecommendRequest) -> Optional[dict]:
     }
 
 
+class FlatsRequest(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=20, examples=[["cardid1234", "cardid5678"]])
+
+
+def flats_by_id(df: pd.DataFrame, ids: list) -> dict:
+    """Listings for these ids, in the order asked, without repeats; unknown ids in "missing"."""
+    ids = list(dict.fromkeys(i.strip() for i in ids if i and i.strip()))
+    rows = df[df["id"].isin(ids)].drop_duplicates("id").set_index("id", drop=False)
+    found = [i for i in ids if i in rows.index]
+    flats = rows.loc[found].rename(columns={"transportation_hubs_clean": "station"})
+    return {"flats": _records(flats), "missing": [i for i in ids if i not in rows.index]}
+
+
 # =====================================================
 # ROUTER
 # =====================================================
@@ -156,3 +171,11 @@ def recommend_endpoint(req: RecommendRequest):
     if result is None:
         raise HTTPException(status_code=404, detail="No property matches these filters (or input_id).")
     return result
+
+
+@router.post("/flats")
+def flats_endpoint(req: FlatsRequest):
+    """Listings by id (for flats the user picked on a chart)."""
+    if _state["df"] is None:
+        raise HTTPException(status_code=503, detail=f"Recommender not available: {_state['error']}")
+    return flats_by_id(_state["df"], req.ids)
