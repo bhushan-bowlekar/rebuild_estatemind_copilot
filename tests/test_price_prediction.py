@@ -72,7 +72,7 @@ def test_estimate_from_few_inputs_is_accurate_on_unseen_flats(model):
                         status=flat.status if pd.notna(flat.status) else None)
         errors.append(abs(pred - flat.price) / flat.price)
     assert len(errors) > 100
-    assert np.median(errors) < 0.20  # measured: ~12%
+    assert np.median(errors) < 0.20  # measured: ~11% (XGBoost)
 
 
 def test_bigger_flat_costs_more(model):
