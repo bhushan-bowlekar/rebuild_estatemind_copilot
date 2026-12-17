@@ -33,6 +33,15 @@ This API also powers my AI chat assistant, [estatemind-agent](https://github.com
   <img src="images/project_flow.png" alt="Project flow" width="95%" />
 </p>
 
+### Full flow (detailed)
+
+Every script, file and step in one picture: the training pipeline, the recommender pipeline, CI/CD, and how `app.py` turns raw JSON into a price.
+Rectangles are scripts or steps, pills are files, circles are start and end points, and the diamond is the quality gate.
+
+<p align="center">
+  <img src="images/full_flow.png" alt="Full project flow" width="95%" />
+</p>
+
 The sections below explain each part in detail.
 
 ---
