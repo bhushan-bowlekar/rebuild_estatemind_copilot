@@ -1,9 +1,9 @@
 name: CI
 
 on:
-  push:
+  push:                         # runs on every push to master
     branches: [ master ]
-  pull_request:
+  pull_request:                 #runs on every pull request(PR) to master
     branches: [ master ]
   workflow_dispatch:            # lets you run it manually from the Actions tab
 
@@ -11,37 +11,37 @@ concurrency:                    # a new push cancels an older run still in progr
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
-jobs:
+jobs:                           
   # ===================== CI: test the model, promote it =====================
-  Continuous-Integration:
-    runs-on: ubuntu-latest
+  Continuous-Integration:   # job name 
+    runs-on: ubuntu-latest  
 
-    permissions:
+    permissions:            # allows the job to read the repo
       contents: read            # checkout the code
 
-    env:
-      DAGSHUB_USER_TOKEN: ${{ secrets.DAGSHUB_TOKEN }}     # used by dagshub.init() in tests/conftest.py
-      MLFLOW_TRACKING_USERNAME: bowlekarbhushan88
-      MLFLOW_TRACKING_PASSWORD: ${{ secrets.DAGSHUB_TOKEN }}
+    env: # environment variables used by the tests and scripts
+      DAGSHUB_USER_TOKEN: ${{ secrets.DAGSHUB_TOKEN }}        # used by dagshub.init() in tests/conftest.py
+      MLFLOW_TRACKING_USERNAME: bowlekarbhushan88             # used by mlflow.set_tracking_uri() in tests/conftest.py
+      MLFLOW_TRACKING_PASSWORD: ${{ secrets.DAGSHUB_TOKEN }}  # used by mlflow.set_tracking_uri() in tests/conftest.py
 
-    steps:
-      - name: Code Checkout
-        uses: actions/checkout@v4
+    steps: 
+      - name: Code Checkout             # checkout the code so we can run tests on it 
+        uses: actions/checkout@v4         
 
-      - name: Setup Python
-        uses: actions/setup-python@v5
+      - name: Setup Python              # Set up Python environment
+        uses: actions/setup-python@v5   
         with:
           python-version: '3.11'
           cache: 'pip'
 
-      - name: Install Packages
+      - name: Install Packages # Install dependencies for testing
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt
           pip install -e .
 
       # DagsHub storage as DVC remote (no AWS)
-      - name: DVC Pull (only files the tests need)
+      - name: DVC Pull (only files the tests need) # Pulls the files needed for testing from DagsHub storage using DVC
         run: |
           dvc remote modify origin --local auth basic
           dvc remote modify origin --local user bowlekarbhushan88
@@ -50,23 +50,23 @@ jobs:
           dvc pull data/cleaned/final_cleaned_rec_data.csv cache/recommender/features.npz cache/recommender/pipeline.joblib
           dvc pull data/interim/train.csv cache/evaluation/eval_metrics.json cache/artifacts_auto/final_model.joblib cache/artifacts_auto/preprocessor.joblib cache/artifacts_auto/cleaner_full_for_te.pkl cache/artifacts_auto/te_full.pkl
 
-      - name: Test Model Registry
+      - name: Test Model Registry # Run tests for model registry functionality
         run: pytest tests/test_model_registry.py -v
 
-      - name: Test Model Performance
+      - name: Test Model Performance # Run tests for model performance functionality
         run: pytest tests/test_model_performance.py -v
 
-      - name: Test Recommender
+      - name: Test Recommender # Run tests for recommender functionality
         run: pytest tests/test_recommender.py -v
 
       # POST /recommend and /estimate (routers only, so MLflow is not used)
-      - name: Test Recommend + Estimate API
+      - name: Test Recommend + Estimate API # Run tests for the recommend and estimate API endpoints
         run: |
           pip install fastapi==0.166.0 httpx==0.29.0
           pytest tests/test_recommend_api.py tests/test_estimate_api.py -v
 
       # Runs the Streamlit pages headless (AppTest): filters, button, no errors
-      - name: Test Streamlit App
+      - name: Test Streamlit App # Run tests for the Streamlit application pages
         run: |
           pip install streamlit==1.68.0
           pytest tests/test_streamlit_app.py tests/test_price_prediction.py -v
@@ -74,12 +74,12 @@ jobs:
       # Promote @staging -> @production only when tests passed, on a real push to master
       # (never from a pull request). The script also checks the quality gate and that the
       # new model is not worse than the current production model.
-      - name: Promote Model to Production
+      - name: Promote Model to Production # Run the script to promote the model to production if all tests passed and it's a push to master
         if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master'
         run: python scripts/promote_model_to_prod.py
 
       # Shared with the CD job (the Dockerfile copies this file into the image)
-      - name: Upload Run Info
+      - name: Upload Run Info # Uploads the run information JSON file as an artifact for the CD job to use
         if: always()
         uses: actions/upload-artifact@v4
         with:
