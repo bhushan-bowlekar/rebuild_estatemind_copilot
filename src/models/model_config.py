@@ -1,23 +1,13 @@
 # ===============================
 # model_config.py
 # ===============================
-#
-# ONE place for everything that preprocess_train.py, evaluation.py and app.py
-# must agree on:
-#   - params.yaml reading
-#   - target-encoding columns, category cleaner and smoothing
-#   - feature column groups and category orders
-#   - the preprocessing ColumnTransformer
-#   - the final estimator builder
-#   - metrics
-#   - applying the saved target encoder (training evaluation + API)
-#
-# Change a column list here and Optuna (preprocess_train.py), the final model
-# (evaluation.py) and the API (app.py) all get the same change.
-#
-# Only functions and constants live here. Fitted objects are still saved by
-# evaluation.py (preprocessor.joblib, te_full.pkl, ...), so loading old
-# artifacts is not affected by this file.
+# Shared setup for the house price model.
+
+# Holds the column groups, preprocessor, target encoding and metrics
+# (MAE, RMSE, R2, MAPE). It also builds the model Optuna picks
+# (LGBM, XGB, RF or ET).
+# Used by training, evaluation and the API (app.py). If a column changes
+# here, all three pick up the change automatically.
 # ===============================
 
 from pathlib import Path
