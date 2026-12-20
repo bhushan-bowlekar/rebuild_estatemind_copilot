@@ -15,7 +15,12 @@ from conftest import MODEL_ALIAS, REPO_NAME
 
 
 def test_alias_exists(model_name, model_version):
-    """Check that the model has a version with the @staging alias in the MLflow registry."""
+    """
+    Check that the model has a version with the @staging alias in the MLflow registry.
+
+    means Asks DagsHub "which version of HomePrice_XGB has the @staging label?" and checks one exists 
+    and is linked to an MLflow run. Example: v5 @staging, run_id abc123 ✅
+    """
     print(f"\nFound {model_name} v{model_version.version} with alias @{MODEL_ALIAS} in {REPO_NAME}")
     assert model_version.run_id, "Registered version has no run_id"
 

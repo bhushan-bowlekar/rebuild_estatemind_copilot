@@ -61,7 +61,7 @@ def test_saved_pipeline_reproduces_matrix(recommender):
     """pipeline.joblib transforms the data into exactly the saved features.npz."""
     df, X = recommender
     pipe = joblib.load(cbf.PIPELINE_PATH)
-    # app.py and the price tests switch scikit-learn to pandas output globally
+    # app.py and test_model_performance.py switch scikit-learn to pandas output globally
     # (set_config); the recommender's one-hot output is sparse, so use the default here.
     with sklearn.config_context(transform_output="default"):
         X_again = sparse.csr_matrix(pipe.transform(df))
@@ -73,6 +73,12 @@ def test_saved_pipeline_reproduces_matrix(recommender):
 # 2. BEHAVIOUR
 # ============================================================
 def test_returns_k_sorted_results_without_input(recommender):
+    """
+    Test that a recommendation returns exactly k results, sorted and without the input.
+    means Asks for 10 recommendations for a random Thane property (random_state=0) and 
+    checks there is 1 input row and 10 results, the cosine similarities go from highest 
+    to lowest, and the input's id is not among the results.
+    """
     df, X = recommender
     result = cbf.recommend_with_constraints(df, X, {"city": "thane"}, k=10, random_state=0)
     inp, similar = result["input"], result["similar"]
@@ -85,6 +91,11 @@ def test_returns_k_sorted_results_without_input(recommender):
 
 
 def test_static_mode_respects_filters(recommender):
+    """
+    Test that static mode only returns properties matching the filters.
+    means Asks for recommendations with filters city="thane", bed=2 in mode="static" and 
+    checks every result is a 2 BHK in Thane.
+    """
     df, X = recommender
     filters = {"city": "thane", "bed": 2}
     result = cbf.recommend_with_constraints(df, X, filters, mode="static", random_state=1)
@@ -102,11 +113,19 @@ def test_partial_match_filter(recommender):
 
 
 def test_no_match_returns_none(recommender):
+    """Test that filters matching no property return None.
+    means Asks for recommendations with city="no such city" and checks the result is None.
+    """
     df, X = recommender
     assert cbf.recommend_with_constraints(df, X, {"city": "no such city"}) is None
 
 
 def test_same_random_state_same_result(recommender):
+    """
+    Test that the same random_state gives the same result.
+    means Asks twice for Mumbai recommendations with random_state=42 and checks both calls 
+    pick the same input property and return the same result ids in the same order.
+    """
     df, X = recommender
     a = cbf.recommend_with_constraints(df, X, {"city": "mumbai"}, random_state=42)
     b = cbf.recommend_with_constraints(df, X, {"city": "mumbai"}, random_state=42)
@@ -118,7 +137,13 @@ def test_same_random_state_same_result(recommender):
 # 3. QUALITY
 # ============================================================
 def test_recommendation_quality(recommender):
-    """Top 10 (compared with ALL properties) should mostly share city, location and BHK."""
+    """
+    Top 10 (compared with ALL properties) should mostly share city, location and BHK.
+    means Picks 300 random properties (N_EVAL, seed 0), asks for 10 recommendations for each (mode="dynamic", no filters),
+    and checks the average % of results that share city, location and BHK with the input is at least the thresholds
+    (MIN_SAME_CITY, MIN_SAME_LOCATION, MIN_SAME_BHK), and the average similarity spread (top-1 minus top-10)
+    is at least MIN_SIMILARITY_SPREAD.
+    """
     df, X = recommender
     rng = np.random.default_rng(0)
     input_ids = df["id"].iloc[rng.choice(len(df), N_EVAL, replace=False)]
