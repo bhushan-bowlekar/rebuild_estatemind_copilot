@@ -42,12 +42,14 @@ STATUS = {"ready to move": "Ready to move", "under construction": "Under constru
 
 @st.cache_resource(show_spinner="Loading price model (first start on the cloud downloads it)...")
 def get_model():
+    """Price model + training data, loaded once per server (downloads the files with DVC first if missing)."""
     ensure_files(PRICE_FILES)
     from streamlit_app.price_model import load_price_model
     return load_price_model()
 
 
 def title(text) -> str:
+    """'thane west' -> 'Thane West' (for display)."""
     return str(text).title()
 
 
@@ -58,6 +60,10 @@ st.session_state.setdefault("pp_version", 0)
 
 
 def k(name: str) -> str:
+    """
+    Widget key for this input with the current Reset version.
+    means eg: k('area') -> 'pp_area_v0'; after Reset -> 'pp_area_v1', so the widget is drawn again with its default.
+    """
     return f"pp_{name}_v{st.session_state['pp_version']}"
 
 
@@ -120,6 +126,11 @@ with st.container(border=True):
         place = f"{city}_{location}_{bed}"  # new place / BHK -> fields refill with its typical values
 
         def detail(col, label, field, name, low, high, help_text):
+            """
+            One optional detail number input, prefilled with the typical value for this location / BHK.
+            means the start value is the locality template's value, rounded and kept inside low-high (NaN -> low);
+            the label shows the allowed range, eg: 'Bathrooms (1–10)'.
+            """
             typical = template.get(field)
             start = low if typical != typical else int(min(max(round(typical), low), high))  # NaN -> low
             return col.number_input(f"{label} ({low}–{high})", min_value=low, max_value=high,

@@ -28,6 +28,7 @@ REQUIRED_FILES = [
 
 
 def missing_files(files=REQUIRED_FILES) -> list:
+    """Files from the list that are not on disk yet (paths relative to the project root)."""
     return [f for f in files if not (ROOT_DIR / f).exists()]
 
 
@@ -44,6 +45,7 @@ def get_token():
 
 
 def run_dvc(*args):
+    """Run 'python -m dvc <args>' in the project root; raises RuntimeError with the end of stderr if it fails."""
     # capture_output: the token (in "remote modify" args) never reaches the logs
     result = subprocess.run(
         [sys.executable, "-m", "dvc", *args],

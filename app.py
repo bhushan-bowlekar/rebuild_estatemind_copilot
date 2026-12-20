@@ -252,6 +252,7 @@ def predict_one(X: pd.DataFrame) -> float:
 # INPUT SCHEMA
 # =====================================================
 class Data(BaseModel):
+    """Input schema of POST /predict: one raw MagicBricks listing (same columns as the raw CSV, by alias); extra fields are allowed."""
     # Basic
     ID: Optional[str] = Field(default=None, alias="ID")
     at_type: Optional[str] = Field(default=None, alias="@type")

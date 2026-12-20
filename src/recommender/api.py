@@ -43,6 +43,7 @@ POOL_FACTOR = 10
 
 
 class RecommendRequest(BaseModel):
+    """Body of POST /recommend: optional filters, mode, k, and an input property (input_id) or a random one (random_state)."""
     city: Optional[str] = Field(default=None, examples=["thane"])
     location: Optional[str] = Field(default=None, description="Part of the locality name", examples=["ghodbunder road"])
     bed: Optional[int] = Field(default=None, ge=1, le=10, description="BHK")
@@ -58,6 +59,7 @@ class RecommendRequest(BaseModel):
 
 
 def _clean(value):
+    """Strip and lowercase a text filter; empty or non-text -> None (no filter)."""
     return value.strip().lower() if isinstance(value, str) and value.strip() else None
 
 
@@ -128,6 +130,7 @@ def recommend(df: pd.DataFrame, X, req: RecommendRequest) -> Optional[dict]:
 
 
 class FlatsRequest(BaseModel):
+    """Body of POST /flats: 1 to 20 property ids."""
     ids: list[str] = Field(min_length=1, max_length=20, examples=[["cardid1234", "cardid5678"]])
 
 

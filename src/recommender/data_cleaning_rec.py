@@ -305,6 +305,10 @@ def extract_range(value):
 
 
 def clean_text(text):
+    """
+    Text for TF-IDF.
+    means lowercase, 'min' / 'mins' -> 'minutes', '5km' -> '5 km', every non-letter/digit -> space, single spaces; "" for NaN.
+    """
     if pd.isna(text):
         return ""
     text = str(text).replace('\xa0', ' ').replace('|', ' ').lower()
@@ -315,6 +319,10 @@ def clean_text(text):
 
 
 def clean_review(text):
+    """
+    Review text cleanup (keeps punctuation).
+    means lowercase, adds a space after '.' when a letter follows ('good.nice' -> 'good. nice'), single spaces; "" for NaN.
+    """
     if pd.isna(text):
         return ""
     text = str(text).replace('\xa0', ' ')
@@ -330,6 +338,10 @@ OVERALL_REMOVE_PHRASES = [
 
 
 def clean_overall(text):
+    """
+    Overall review cleanup.
+    means lowercase, removes filler phrases (OVERALL_REMOVE_PHRASES), every non-letter/digit -> space, single spaces; "" for NaN.
+    """
     if pd.isna(text):
         return ""
     text = str(text).lower()
@@ -354,6 +366,7 @@ FLUFF_WORDS = [
 
 
 def remove_fluff(text):
+    """Remove marketing words (FLUFF_WORDS) from the text; also inside longer words ('grand' in 'grandeur')."""
     if not text:
         return ""
     text = str(text).lower()
@@ -438,6 +451,7 @@ def location_to_text(lst, prefix=""):
 
 
 def split_features(text):
+    """'Gym | Pool | ' -> ['gym', 'pool']; [] for NaN."""
     if pd.isna(text):
         return []
     return [i.strip().lower() for i in str(text).split('|') if i.strip()]
@@ -449,6 +463,7 @@ def merge_dedup_lists(*lists):
 
 
 def trim_text(text, max_words=250):
+    """First max_words (250) words of the text."""
     return " ".join(str(text).split()[:max_words])
 
 
@@ -484,6 +499,7 @@ def add_web_text_features(df: pd.DataFrame, webscraped_df: pd.DataFrame) -> pd.D
     amenity_cols = [col for col in merged.columns if col.startswith('am_')]
 
     def get_amenities(row):
+        """Unique amenity names of one row from the am_* columns, in column order (lowercase, '/' and '-' -> space)."""
         names = []
         for col in amenity_cols:
             val = row[col]
@@ -528,6 +544,11 @@ def add_web_text_features(df: pd.DataFrame, webscraped_df: pd.DataFrame) -> pd.D
 # FULL PIPELINE
 # =====================================================
 def perform_property_data_cleaning_rec(data: pd.DataFrame, webscraped_df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Full recommender cleaning: raw data + web-scraped text -> the data saved to final_cleaned_rec_data.csv.
+    means shared basic_cleaning(training=True), rename lattitude -> latitude, transportation hubs, price_range,
+    drop unused columns, then the web-scraped text features.
+    """
     logger.info("Starting recommendation data cleaning pipeline")
 
     # 1. shared cleaning (same rows/values as the price model)

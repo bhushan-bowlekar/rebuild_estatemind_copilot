@@ -109,6 +109,7 @@ def convert_price_to_cr(val):
 # LOAD DATA
 # =====================================================
 def load_data(data_path: Path) -> pd.DataFrame:
+    """Read the raw CSV into a DataFrame (logs the shape; raises FileNotFoundError if the file is missing)."""
     try:
         logger.info(f"Loading data from: {data_path}")
         df = pd.read_csv(data_path)
@@ -122,6 +123,14 @@ def load_data(data_path: Path) -> pd.DataFrame:
 # BASIC CLEANING
 # =====================================================
 def basic_cleaning(data: pd.DataFrame, training: bool = False) -> pd.DataFrame:
+    """
+    Shared cleaning of the raw MagicBricks data: the full cleaned table for the price model AND the recommender.
+    means Lowercases column names, parses price (training=True only), area, project size, location, floors and amenities,
+    adds nearby-place features (mean / min km, count within 2 km), distance to the city centre and the ratio features,
+    and drops invalid rows (unsupported area unit, project size outside 0.005-1000 acres, rent/other, apartment, known bad ids).
+    Why rows were dropped is kept in df.attrs["dropped_reasons"] (used for the API error message).
+    select_price_columns() then keeps only the price model's columns.
+    """
     logger.info(f"Starting basic property data cleaning | training={training}")
     dropped_reasons = []  # why rows were dropped (used for the API error message)
     df = data.copy()
@@ -403,6 +412,11 @@ def basic_cleaning(data: pd.DataFrame, training: bool = False) -> pd.DataFrame:
     #project_in_acres
     # Conversion function for different units to acres
     def convert_to_acres(value):
+        """
+        Project size text -> acres (rounded to 4 decimals).
+        means '2.5 acre' -> 2.5, '4047 sq-m' -> 1.0, '2 hectare' -> 4.9421; sq-ft and sq-yrd are converted too;
+        a plain number is taken as sq-ft; anything else -> NaN.
+        """
         if isinstance(value, str):  # Check if the value is a string
             if 'acre' in value:
                 acres = float(value.replace('acre', '').strip())
@@ -635,6 +649,7 @@ def basic_cleaning(data: pd.DataFrame, training: bool = False) -> pd.DataFrame:
 
     # Function to extract "<name> east" or "<name> west" from 'address'
     def extract_location(address):
+        """Address -> '<word> east' or '<word> west' (eg: 'flat 5, thane west' -> 'thane west'); NaN if not found."""
         # Use regex to find a word followed by 'east' or 'west'
         match = re.search(r'(\w+)\s+(east|west)', address, re.IGNORECASE)
         if match:
@@ -819,6 +834,7 @@ def basic_cleaning(data: pd.DataFrame, training: bool = False) -> pd.DataFrame:
     
     # Function to apply mapping
     def correct_location(location):
+        """Fix known wrong location names with replace_dict (eg: '402borivali west' -> 'borivali west'); NaN stays NaN."""
         for wrong, correct in replace_dict.items():
             if pd.notnull(location) and wrong.lower() in location.lower():
                 # Replace wrong word with correct one (case-insensitive)
@@ -953,6 +969,11 @@ def basic_cleaning(data: pd.DataFrame, training: bool = False) -> pd.DataFrame:
     
     # adding extra columns
     def add_engineered_features(df):
+        """
+        Add the 15 ratio / per-unit features (bath_bed_ratio, floor_ratio, area_per_bedroom, ...).
+        means eg: area 700, bed 2 -> area_per_bedroom 350; dividing by 0 or a missing value gives NaN, not inf.
+        remaining_floors = total_floor - flat_on_floor.
+        """
         df = df.copy()
     
         # --- Ratio Features ---
@@ -1006,6 +1027,7 @@ def basic_cleaning(data: pd.DataFrame, training: bool = False) -> pd.DataFrame:
     
     # --- Haversine function ---
     def haversine(lat1, lon1, lat2, lon2):
+        """Straight-line distance in km between two (lat, lon) points on Earth (Haversine formula)."""
         R = 6371  # km
         lat1, lon1, lat2, lon2 = map(np.radians, [lat1, lon1, lat2, lon2])
         dlat = lat2 - lat1
@@ -1016,8 +1038,10 @@ def basic_cleaning(data: pd.DataFrame, training: bool = False) -> pd.DataFrame:
     
     # --- Function to add distance column BEFORE split ---
     def add_distance_to_center(df, city_col='city', lat_col='lattitude', lon_col='longitude'):
+        """Add distance_to_center_km: how far each property is from the centre of its city (city_centers); NaN for an unknown city."""
         df = df.copy()
         def row_distance(row):
+            """Distance (km) from this row's lat/lon to its city centre; NaN if the city is not in city_centers."""
             center = city_centers.get(row[city_col])
             if center is None:  # unknown / missing city -> NaN (imputed later)
                 return np.nan
@@ -1034,6 +1058,10 @@ def basic_cleaning(data: pd.DataFrame, training: bool = False) -> pd.DataFrame:
 
     # Reusable function
     def combine_columns(df, cols, new_col):
+        """
+        Join several place columns into one text column, in place (missing columns are added as NaN, empty values skipped).
+        means eg: 'hospital_1' ... 'hospital_5' -> 'hospital' = 'a(1.2 km), b(3.0 km)'.
+        """
         for c in cols:
             if c not in df.columns:
                 df[c] = np.nan
@@ -1084,6 +1112,10 @@ def basic_cleaning(data: pd.DataFrame, training: bool = False) -> pd.DataFrame:
     # Initialize global zero counter
     # Function to extract mean km with zero replacement
     def extract_mean_km(text):
+        """
+        Average distance in km of all places in the text; 0 km is counted as 0.0001 km.
+        means eg: 'a(1.0 km), b(3.0 km)' -> 2.0; NaN or no km values -> NaN.
+        """
         if pd.isna(text):
             return np.nan
         km_values = [float(x) for x in re.findall(r'([\d.]+)\s*km', text)]
@@ -1092,6 +1124,7 @@ def basic_cleaning(data: pd.DataFrame, training: bool = False) -> pd.DataFrame:
     
     # Function to extract min km with zero replacement
     def extract_min_km(text):
+        """Smallest distance in km in the text (eg: 'a(1.0 km), b(3.0 km)' -> 1.0); 0 km -> 0.0001; NaN if there is none."""
         if pd.isna(text):
             return np.nan
         km_values = [float(x) for x in re.findall(r'([\d.]+)\s*km', text)]
@@ -1107,6 +1140,7 @@ def basic_cleaning(data: pd.DataFrame, training: bool = False) -> pd.DataFrame:
     #so one row has so many values and from that how many are within 2km that we count here
     #eg: [1.0,3.0,1.9,4.8] so here it is 2
     def count_within_2km(text):
+        """Number of places within 2 km in the text (eg: 1.0, 3.0, 1.9, 4.8 km -> 2); NaN for NaN."""
         if pd.isna(text):
             return np.nan
         km_values = [float(x) for x in re.findall(r'([\d.]+)\s*km', text)]
@@ -1298,12 +1332,18 @@ def basic_cleaning(data: pd.DataFrame, training: bool = False) -> pd.DataFrame:
 
     # --- Function to assign amenities score BEFORE train-test split ---
     def assign_amenities_score(df, column="amenities", weightages=None, output_column="assigned_amenities_score"):
+        """
+        Add assigned_amenities_score: the sum of the weights of the property's amenities.
+        means eg: 'swimming pool, gymnasium' -> 8 + 8 = 16 (weights from amenities_weightages);
+        unknown amenities count 0; no amenities or a total of 0 -> NaN.
+        """
         if weightages is None:
             weightages = {}
 
         df = df.copy()
 
         def calculate_score(amenities_str):
+            """Comma-separated amenities -> sum of their weights (rounded to 2); NaN if not text or the total is 0."""
             if not isinstance(amenities_str, str):
                 return np.nan  
             amenities_types = [f.strip().lower() for f in amenities_str.split(",")]
@@ -1535,6 +1575,7 @@ def select_price_columns(data: pd.DataFrame) -> pd.DataFrame:
     return df
 
 def property_missingness_identification(data: pd.DataFrame) -> pd.DataFrame:
+    """Drop the tourist / hospital mean and min km columns (more than 70% missing)."""
     logger.info("Handling missingness")
     df = data.copy()
     #drop more than 70% missing value columns 

@@ -4,6 +4,7 @@ REQUIRED_PYTHON = "python3"
 
 
 def main():
+    """Check the Python major version is the one the project needs (REQUIRED_PYTHON = python3); raises TypeError if not."""
     system_major = sys.version_info.major
     if REQUIRED_PYTHON == "python":
         required_major = 2

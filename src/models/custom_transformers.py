@@ -13,6 +13,7 @@ from sklearn.utils.validation import check_is_fitted
 class MultiLabelBinarizerTransformer(BaseEstimator, TransformerMixin):
     """Custom transformer to apply MultiLabelBinarizer to specified columns."""
     def __init__(self, columns=None):
+        """columns: columns to binarize (each value is a ', ' separated list); None = all input columns."""
         self.columns = columns
 
     def fit(self, X, y=None):
@@ -66,6 +67,10 @@ class MultiLabelBinarizerTransformer(BaseEstimator, TransformerMixin):
 class FrequencyThresholdCategoriesTransformer(BaseEstimator, TransformerMixin):
     """Custom transformer to replace infrequent categories in categorical columns with a specified label."""
     def __init__(self, thresholds=None, default_threshold=20, other_label="__other__"):
+        """
+        thresholds: {column: min count}; other columns use default_threshold.
+        Categories seen fewer times than that in training are replaced with other_label.
+        """
         self.thresholds = thresholds or {}
         self.default_threshold = default_threshold
         self.other_label = other_label
@@ -120,6 +125,7 @@ class FrequencyThresholdCategoriesTransformer(BaseEstimator, TransformerMixin):
 class MissingIndicatorAdder(BaseEstimator, TransformerMixin):
     """Custom transformer to add a missing value indicator for a specified column."""
     def __init__(self, column):
+        """column: column that gets a 0/1 'is missing' indicator."""
         self.column = column
 
     def fit(self, X, y=None):
@@ -140,6 +146,7 @@ class MissingIndicatorAdder(BaseEstimator, TransformerMixin):
 class ImputeAndScaleAmenity(BaseEstimator, TransformerMixin):
     """Custom transformer to impute and scale the 'assigned_amenities_score' column."""
     def __init__(self, column='assigned_amenities_score', n_neighbors=5):
+        """column: amenity score column; missing values are filled by a KNNImputer (n_neighbors), then StandardScaler."""
 
         self.column = column
         self.n_neighbors = n_neighbors
@@ -168,6 +175,7 @@ class ImputeAndScaleAmenity(BaseEstimator, TransformerMixin):
 class ConstructionOrdinalEncoder(BaseEstimator, TransformerMixin):
     """Custom transformer to encode the 'construction' column with ordinal values."""
     def __init__(self, column='construction', categories=None):
+        """column: construction column; categories: its order for the OrdinalEncoder (unknown values -> -1)."""
 
         self.column = column
         self.categories = categories
@@ -208,6 +216,7 @@ class ConstructionOrdinalEncoder(BaseEstimator, TransformerMixin):
 class CategoryCleaner(BaseEstimator, TransformerMixin):
     """Transformer to clean categorical string columns by normalizing whitespace, special characters, and case."""
     def __init__(self, cols=None):
+        """cols: text columns to clean; None = all object-type columns."""
         self.cols = cols
 
     def fit(self, X, y=None):
