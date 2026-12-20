@@ -333,6 +333,7 @@ if __name__ == "__main__":
         return avg_mae
 
     def tqdm_callback(study_, trial_):
+        """Optuna callback after each trial: advance the progress bar and show the best MAE and model so far."""
         pbar.update(1)
         if study_.best_value is not None:
             best_model = study_.best_trial.params.get("model", "")

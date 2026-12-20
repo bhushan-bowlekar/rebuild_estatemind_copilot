@@ -82,6 +82,7 @@ def get_test_metrics(client: MlflowClient, run_id: str) -> dict:
 
 
 def passes_quality_gate(metrics: dict) -> bool:
+    """True if the model's test MAE <= MAX_TEST_MAE and test MAPE <= MAX_TEST_MAPE (src/models/quality_gate.py)."""
     ok = metrics["test_mae"] <= MAX_TEST_MAE and metrics["test_mape"] <= MAX_TEST_MAPE
     logger.info(
         f"Quality gate: MAE {metrics['test_mae']:.4f} <= {MAX_TEST_MAE} and "
@@ -107,6 +108,12 @@ def not_worse_than(new: dict, current: dict) -> bool:
 # MAIN
 # =====================================================
 def main(dry_run: bool = False) -> int:
+    """
+    Move the @production alias to the @staging model version if it is safe. Returns the exit code (0 = ok, 1 = error).
+    means 1. find the @staging version, 2. check the quality gate,
+    3. if a @production version exists, the new one must not be worse (within PROMOTION_TOLERANCE) - if it is, it is kept and 0 is returned,
+    4. set @production and tag deployment_status=production. dry_run=True only logs the decision.
+    """
     if not RUN_INFO_PATH.exists():
         logger.error(f"run_information.json not found at {RUN_INFO_PATH} (run dvc repro / dvc pull first)")
         return 1

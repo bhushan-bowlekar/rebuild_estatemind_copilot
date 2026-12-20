@@ -10,6 +10,7 @@
 #    -> exactly the same rows and values as the price model's cleaning
 #       (same dropped rows, same fixes), written once and reused here.
 # 2. Recommender-only steps (this file):
+#    - rename lattitude -> latitude
 #    - nearby transportation hubs as one clean text column
 #    - price_range bins (used as a filter in the UI)
 #    - drop columns the recommender does not use
@@ -69,7 +70,7 @@ def split_combined_stations(item):
 
 
 def clean_transportation_hubs(text):
-    """First pass: normalise names, remove unwanted entries, split combined stations, dedup."""
+    """First pass: normalise names, remove unwanted entries, split combined stations, dedup. NaN if nothing is left."""
     if pd.isna(text):
         return text
 
@@ -293,7 +294,11 @@ REC_DROP_COLUMNS = [
 # WEB-SCRAPED TEXT FEATURES
 # =====================================================
 def extract_range(value):
-    """'₹ 25,000 - 40,000' -> (25000, 40000); one number -> (n, n); nothing -> (None, None)."""
+    """
+    First two numbers in the text as (low, high).
+    means 'between ₹ 37- ₹ 60 / sqft' -> (37, 60), '₹ 13,400- ₹ 22,400 / sqft' -> (13400, 22400);
+    one number -> (n, n); nothing -> (None, None).
+    """
     if pd.isna(value):
         return None, None
     nums = re.findall(r'\d+', str(value).replace(',', ''))
@@ -305,6 +310,10 @@ def extract_range(value):
 
 
 def clean_text(text):
+    """
+    Text for TF-IDF.
+    means lowercase, 'min' / 'mins' -> 'minutes', '5km' -> '5 km', every non-letter/digit -> space, single spaces; "" for NaN.
+    """
     if pd.isna(text):
         return ""
     text = str(text).replace('\xa0', ' ').replace('|', ' ').lower()
@@ -315,6 +324,10 @@ def clean_text(text):
 
 
 def clean_review(text):
+    """
+    Review text cleanup (keeps punctuation).
+    means lowercase, adds a space after '.' when a letter follows ('good.nice' -> 'good. nice'), single spaces; "" for NaN.
+    """
     if pd.isna(text):
         return ""
     text = str(text).replace('\xa0', ' ')
@@ -330,6 +343,10 @@ OVERALL_REMOVE_PHRASES = [
 
 
 def clean_overall(text):
+    """
+    Overall review cleanup.
+    means lowercase, removes filler phrases (OVERALL_REMOVE_PHRASES), every non-letter/digit -> space, single spaces; "" for NaN.
+    """
     if pd.isna(text):
         return ""
     text = str(text).lower()
@@ -354,6 +371,7 @@ FLUFF_WORDS = [
 
 
 def remove_fluff(text):
+    """Remove marketing words (FLUFF_WORDS) from the text; also inside longer words ('grand' in 'grandeur')."""
     if not text:
         return ""
     text = str(text).lower()
@@ -363,7 +381,11 @@ def remove_fluff(text):
 
 
 def apply_tfidf_filter(series, max_df=0.85, min_df=2, max_features=5000):
-    """Keep only words in the TF-IDF vocabulary (drops very common and very rare words)."""
+    """
+    Keep only words in the TF-IDF vocabulary.
+    means drops words in > 85% of rows (max_df), in < 2 rows (min_df), English stop words and 1-letter words,
+    and keeps at most the 5000 most frequent words (max_features).
+    """
     vectorizer = TfidfVectorizer(max_df=max_df, min_df=min_df, max_features=max_features, stop_words='english')
     vectorizer.fit(series.fillna(''))
     vocab = set(vectorizer.get_feature_names_out())
@@ -398,7 +420,12 @@ def parse_places(text):
 
 
 def location_to_text(lst, prefix=""):
-    """Places -> text. For transport, only stations, tagged nearby/close/accessible/far by distance."""
+    """
+    Places -> one text, duplicates removed.
+    means For transport, only stations, tagged by distance: <= 2 km or unknown = nearby, <= 5 = close,
+    <= 10 = accessible, more = far, and the text starts with "transport".
+    eg: [('thane railway station', 1.2), ('viviana mall', 3.0)] with prefix "transport" -> 'transport nearby thane railway station'.
+    """
     if not lst:
         return ""
 
@@ -438,6 +465,7 @@ def location_to_text(lst, prefix=""):
 
 
 def split_features(text):
+    """'Gym | Pool | ' -> ['gym', 'pool']; [] for NaN."""
     if pd.isna(text):
         return []
     return [i.strip().lower() for i in str(text).split('|') if i.strip()]
@@ -449,6 +477,7 @@ def merge_dedup_lists(*lists):
 
 
 def trim_text(text, max_words=250):
+    """First max_words (250) words of the text."""
     return " ".join(str(text).split()[:max_words])
 
 
@@ -462,7 +491,21 @@ TEXT_DROP_COLUMNS = [
 
 
 def add_web_text_features(df: pd.DataFrame, webscraped_df: pd.DataFrame) -> pd.DataFrame:
-    """Merge the web-scraped text by id and build the text columns used by the recommender/UI."""
+    """
+    Merge the web-scraped text by id (left join) and build the text columns used by the recommender/UI.
+    means the following columns are added or cleaned:
+    - rent_min, rent_max: average rent range of the locality, in ₹ per sqft per month (eg: 37, 60)
+    - buy_min, buy_max: average buy price range of the locality, in ₹ per sqft (eg: 13400, 22400)
+    - positive, needs_improvement: review text, cleaned in place
+    - transportation_hubs_clean: stations with full words (rs -> railway station, ...)
+    - amenities_text: unique amenity names from the am_* columns, in column order
+    - nearest_text: combined text of nearby places (education, transport, shopping, commercial, hospital, tourist),
+      TF-IDF filtered, max 250 words
+    - features_text: combined text of tech specs, USPs and the overall review, TF-IDF filtered, max 250 words
+    Removes the raw / intermediate columns: locality_avg_rent, locality_avg_buy, tech_spec, usp, overall,
+    transportation_hubs, amenities, the 6 place columns, the am_* columns and AP_Pjt_URL.
+    All column names are lowercased.
+    """
     merged = pd.merge(df, webscraped_df, on="id", how="left")
     merged = merged.drop(columns=['AP_Pjt_URL'], errors='ignore')  # main data already has ap_pjt_url
     merged.columns = merged.columns.str.lower()
@@ -484,6 +527,7 @@ def add_web_text_features(df: pd.DataFrame, webscraped_df: pd.DataFrame) -> pd.D
     amenity_cols = [col for col in merged.columns if col.startswith('am_')]
 
     def get_amenities(row):
+        """Unique amenity names of one row from the am_* columns, in column order (lowercase, '/' and '-' -> space)."""
         names = []
         for col in amenity_cols:
             val = row[col]
@@ -528,6 +572,11 @@ def add_web_text_features(df: pd.DataFrame, webscraped_df: pd.DataFrame) -> pd.D
 # FULL PIPELINE
 # =====================================================
 def perform_property_data_cleaning_rec(data: pd.DataFrame, webscraped_df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Full recommender cleaning: raw data + web-scraped text -> the data saved to final_cleaned_rec_data.csv.
+    means shared basic_cleaning(training=True), rename lattitude -> latitude, transportation hubs, price_range,
+    drop unused columns, then the web-scraped text features.
+    """
     logger.info("Starting recommendation data cleaning pipeline")
 
     # 1. shared cleaning (same rows/values as the price model)

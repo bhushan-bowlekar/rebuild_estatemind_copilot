@@ -36,6 +36,7 @@ METRICS_PATH = ROOT_PATH / "cache" / "evaluation" / "eval_metrics.json"
 
 
 class EstimateRequest(BaseModel):
+    """Body of POST /estimate: city, location, BHK and area, plus optional details (None = typical for the location)."""
     city: Literal["mumbai", "thane", "navi mumbai", "palghar"]
     location: str = Field(min_length=2, max_length=100, examples=["kharghar"])
     bed: int = Field(ge=1, le=10, description="BHK")
@@ -51,12 +52,14 @@ class EstimateRequest(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def lowercase(cls, data):
+        """Strip spaces and lowercase every text value before validation (eg: ' Kharghar ' -> 'kharghar')."""
         if isinstance(data, dict):
             data = {k: v.strip().lower() if isinstance(v, str) else v for k, v in data.items()}
         return data
 
     @model_validator(mode="after")
     def floor_fits(self):
+        """Reject the request (422) if flat_on_floor is higher than total_floor."""
         if self.flat_on_floor is not None and self.total_floor is not None and self.flat_on_floor > self.total_floor:
             raise ValueError("flat_on_floor is higher than total_floor")
         return self

@@ -72,6 +72,7 @@ def get_recommender():
 
 
 def current_filters(exclude=None) -> dict:
+    """Current value of every sidebar filter ('Any' if not set), optionally without one column."""
     return {col: st.session_state.get(col, ANY) for col, _ in FILTERS if col != exclude}
 
 
@@ -86,6 +87,7 @@ def options_for(df: pd.DataFrame, col: str) -> list:
 
 
 def reset_filters():
+    """Reset button: every filter back to 'Any' and the results cleared (the compare tray is kept)."""
     for col, _ in FILTERS:
         st.session_state[col] = ANY
     st.session_state.pop("result", None)
@@ -93,6 +95,7 @@ def reset_filters():
 
 
 def toggle_tray(prop_id):
+    """Add the property to the compare tray, or remove it if it is already there (max TRAY_MAX)."""
     tray = st.session_state["tray"]
     if prop_id in tray:
         tray.remove(prop_id)
@@ -101,16 +104,19 @@ def toggle_tray(prop_id):
 
 
 def remove_clicked_row():
+    """Remove the tray row whose 'Remove' button was clicked."""
     click = st.session_state.get("tray_remove")  # ButtonColumn click: .row = table row
     if click is not None and click.row < len(st.session_state["tray"]):
         st.session_state["tray"].pop(click.row)
 
 
 def clear_tray():
+    """Empty the compare tray."""
     st.session_state["tray"] = []
 
 
 def show_value(col, value):
+    """Filter value for display: 'Any' as is, bed 2.0 -> '2 BHK', text -> Title Case."""
     if value == ANY:
         return value
     if col == "bed":

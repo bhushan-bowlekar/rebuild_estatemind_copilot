@@ -138,6 +138,7 @@ def load_rec_data(path: Path = REC_DATA_PATH, columns: list = None) -> pd.DataFr
 
 
 def save_artifacts(pipe: Pipeline, X, artifacts_dir: Path = ARTIFACTS_DIR) -> None:
+    """Save the fitted pipeline (pipeline.joblib) and the feature matrix (features.npz) to artifacts_dir."""
     artifacts_dir.mkdir(parents=True, exist_ok=True)
     joblib.dump(pipe, artifacts_dir / "pipeline.joblib")
     sparse.save_npz(artifacts_dir / "features.npz", sparse.csr_matrix(X))

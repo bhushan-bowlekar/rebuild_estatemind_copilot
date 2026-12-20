@@ -21,6 +21,7 @@ TRAY_MAX = 4
 def rent_estimate(rows: pd.DataFrame) -> pd.DataFrame:
     """Monthly rent range in rupees; NaN when the locality has no rent data."""
     def valid(col):
+        """Column as numbers; 0, negative or non-numeric -> NaN (0 means no data)."""
         values = pd.to_numeric(rows[col], errors="coerce")
         return values.where(values > 0)
 

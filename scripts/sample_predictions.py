@@ -17,6 +17,7 @@ from src.data.data_cleaning import convert_price_to_cr  # same price rule as tra
 
 
 def print_row_all_cols(df_row, title=""):
+    """Print every column of a 1-row DataFrame with its value and type (used to debug a failed API call)."""
     print("\n" + "=" * 120)
     print(f"{title}")
     print("=" * 120)
@@ -30,6 +31,11 @@ def print_row_all_cols(df_row, title=""):
 
 
 def main():
+    """
+    Send one random raw listing to the local API (POST http://127.0.0.1:8000/predict) and compare the prediction with the real price.
+    means 200 -> prints actual vs predicted price and the error; 422 -> the API rejected an unsupported property (expected);
+    any other status -> prints the row, the payload sent and the API response.
+    """
     root_path = Path(__file__).parent.parent
     data_path = root_path / "data" / "raw" / "f_original magicbricks cleaned 12022 data.csv"
 

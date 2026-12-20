@@ -74,6 +74,7 @@ def add_ratio_features(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
 
     def div(a, b):
+        """df[a] / df[b], with division by 0 giving NaN instead of inf."""
         return df[a].div(df[b]).replace([np.inf, -np.inf], np.nan)
 
     df["bath_bed_ratio"] = div("bath", "bed")
